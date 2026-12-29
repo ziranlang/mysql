@@ -55,6 +55,9 @@ static const MY_CHARSET_INFO zx_mysql_charsets[] = {
 static unsigned int zx_mysql_latin1_state = 33;
 
 static inline const MY_CHARSET_INFO *zx_mysql_active(MYSQL *m) {
+  if (m->live) {
+    return m->live->charset(m);
+  }
   return m->charset || m->charset_invalid ? m->charset : &zx_mysql_charsets[0];
 }
 
@@ -70,6 +73,9 @@ static inline void mysql_get_character_set_info(MYSQL *m, MY_CHARSET_INFO *info)
     return;
   }
   *info = *cs;
+  if (m->live) {
+    return;
+  }
   if (info->number == 8) {
     info->state = zx_mysql_latin1_state;
   }
@@ -77,6 +83,9 @@ static inline void mysql_get_character_set_info(MYSQL *m, MY_CHARSET_INFO *info)
 }
 
 static inline int mysql_set_character_set(MYSQL *m, const char *name) {
+  if (m->live) {
+    return m->live->set_charset(m, name);
+  }
   if (mysql_options(m, MYSQL_SET_CHARSET_NAME, name)) {
     return 1;
   }
@@ -105,7 +114,7 @@ static inline int mysql_set_character_set(MYSQL *m, const char *name) {
     if (cs->mbminlen == 1) {
       return 0;
     }
-    snprintf(m->charset_error, sizeof m->charset_error,
+    snprintf(m->error_text, sizeof m->error_text,
              "'%s' character set is having more than 1 byte minimum character length, "
              "which cannot be used as a client character set. Please use any of the "
              "single byte minimum ones, e.g. utf8mb4, latin1 etc.",
@@ -117,12 +126,12 @@ static inline int mysql_set_character_set(MYSQL *m, const char *name) {
     dir = "/usr/share/mysql-8.4/charsets/";
   }
   size_t len = strlen(dir);
-  snprintf(m->charset_error, sizeof m->charset_error,
+  snprintf(m->error_text, sizeof m->error_text,
            "Can't initialize character set %.64s (path: %.384s%s)", name, dir,
            len && dir[len - 1] == '/' ? "" : "/");
   m->charset = NULL;
   m->charset_invalid = true;
-  m->error_code = 2019;
+  zx_mysql_fail(m, 2019);
   return 2019;
 }
 
@@ -201,6 +210,9 @@ static inline unsigned long mysql_real_escape_string_quote(MYSQL *m, char *to,
                                                            const char *from,
                                                            unsigned long length,
                                                            char quote) {
+  if (m->live) {
+    return m->live->escape(m, to, from, length, quote);
+  }
   const MY_CHARSET_INFO *cs = zx_mysql_active(m);
   if (m->charset_invalid) {
     return (unsigned long)-1;
@@ -237,6 +249,9 @@ static inline unsigned long mysql_real_escape_string_quote(MYSQL *m, char *to,
 
 static inline unsigned long
 mysql_real_escape_string(MYSQL *m, char *to, const char *from, unsigned long length) {
+  if (m->live) {
+    return m->live->escape(m, to, from, length, 0);
+  }
   return mysql_real_escape_string_quote(m, to, from, length, '\'');
 }
 #endif

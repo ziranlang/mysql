@@ -1,6 +1,50 @@
-# Offline MySQL C client
+# MySQL client
 
-Include `<mysql.h>` in C99. `mysql_init(NULL)` allocates a handle and
+This module gives C99 programs on ZX the API of libmysqlclient 8.4.4: connections, queries, prepared statements, nonblocking calls, session tracking, client plugins, the binary log and the functions that need no server.
+
+## Connect to a server
+
+```c
+#include <mysql.h>
+#include <stdio.h>
+
+int main(void) {
+  MYSQL *client = mysql_init(NULL);
+  if (!mysql_real_connect(client, "localhost", "shop", "secret", "shop", 0, NULL, 0) ||
+      mysql_query(client, "SELECT name, price FROM items")) {
+    fprintf(stderr, "%s\n", mysql_error(client));
+    mysql_close(client);
+    return 1;
+  }
+  MYSQL_RES *items = mysql_store_result(client);
+  MYSQL_ROW row;
+  while ((row = mysql_fetch_row(items))) {
+    printf("%s: %s\n", row[0], row[1]);
+  }
+  mysql_free_result(items);
+  mysql_close(client);
+  return 0;
+}
+```
+
+Connections run on Linux with Oracle's libmysqlclient 8.4.4. Get it with `python3 -B build-linux.py`, which prints the `PKG_CONFIG_PATH` to set before `ziran run` or `ziran build`. The script downloads a fixed archive, compares its SHA-256 digest and puts the client in `build/linux`. Programs that make no connection do not need the library.
+
+libmysqlclient has the GPL-2.0 license with the Universal FOSS Exception. This module does not contain it. Read those terms before you ship the library with a program.
+
+Results, errors and texts behave as in libmysqlclient. A stored result lives in the memory of the program, so it stays valid after `mysql_close`. These parts differ:
+
+- A callback can read its connection, but not run commands on it or close it.
+- `mysql_client_register_plugin` accepts authentication plugins that the program implements. `<mysql/client_plugin.h>` declares them.
+- The library loads its own plugins from its default folder or `LIBMYSQL_PLUGIN_DIR`. `MYSQL_PLUGIN_DIR` is stored, but not used. `mysql_load_plugin` cannot pass arguments.
+- `mysql_plugin_options` sets text options of the library's plugins.
+- Certificates, option files, public keys and files for `LOAD DATA LOCAL` are files of the computer, as in libmysqlclient.
+- `my_getopt.h` and `my_default.h` declare the option parser and option file reader that the library exports without a header.
+
+`python3 -B build-linux.py --server` also gets a MySQL server for the tests. `python3 -B tests/engine.py` starts private servers in a temporary folder, runs the test programs natively and from saved ZX images, compares the text and stops the servers.
+
+## Handles and options
+
+ `mysql_init(NULL)` allocates a handle and
 `mysql_init(&storage)` initializes caller-owned `MYSQL` storage. Check for
 NULL, then call `mysql_close` once per successful initialization. It releases
 all owned values and frees only library-allocated handles. Treat `MYSQL` as
@@ -30,8 +74,7 @@ an attribute. Use `mysql_options` with `MYSQL_OPT_CONNECT_ATTR_DELETE` and a
 key or `MYSQL_OPT_CONNECT_ATTR_RESET` and NULL. The encoded limit is 65,536
 bytes per handle. Check the return code first. `mysql_errno`, `mysql_error`
 and `mysql_sqlstate` retain attribute errors across successful option calls.
-Unsupported options return 1. Global settings and binary ABI compatibility
-are outside this subset. Storing settings performs no I/O or TLS negotiation.
+Unknown options return 1. Storing settings performs no I/O or TLS negotiation.
 
 ## Handle metadata
 
@@ -44,9 +87,8 @@ are outside this subset. Storing settings performs no I/O or TLS negotiation.
 and `mysql_warning_count` read result status. `mysql_more_results`
 tests the `SERVER_MORE_RESULTS_EXISTS` bit without advancing the result.
 Strings are borrowed. Fresh handles have NULL strings and zero counters.
-The offline client does not populate metadata from a live session.
 
-## Offline statements
+## Statements before preparation
 
 `mysql_stmt_init(client)` allocates an unprepared `MYSQL_STMT`. Check for
 NULL. Call `mysql_stmt_close(stmt)` once for every successful allocation,
@@ -65,7 +107,7 @@ Only no cursor and read-only cursor are accepted. Inspect `mysql_stmt_errno`,
 `mysql_stmt_sqlstate` and `mysql_stmt_error` on the individual statement.
 Before preparation, `mysql_stmt_reset` preserves attributes and diagnostics.
 Closing the client sets statement error 2056. Reset after detachment fails
-with 2013. Statement preparation, execution and statement results are unsupported.
+with 2013.
 
 ## Buffered results in C99
 
@@ -112,8 +154,7 @@ values occupy consecutive bytes with one terminator each. SQL NULL has a NULL
 pointer and occupies no bytes. The extra pointer at `row[field_count]` points
 just beyond the last terminator. This lets `mysql_fetch_lengths` count embedded
 zeros. Check the column pointer to distinguish SQL NULL from an empty value.
-Server queries, unbuffered reads and
-passing native library objects across the ABI are unsupported.
+Native library objects cannot cross into a program.
 
 ## Character sets and escaping
 
@@ -146,17 +187,17 @@ exposes each function as `(input: string) => string` over UTF-8 text.
 
 Use hex for binary diagnostics. The legacy escape operation has no connection,
 character set negotiation or SQL mode. Do not use it to secure queries. Use
-parameter binding in a database client. This module does not connect to a server.
+prepared statements instead.
 
 ## Compatibility and reuse
 
 Checked Oracle MySQL 8.4.4 `include/mysql.h`, `sql-common/client.cc`,
 `libmysql/libmysql.cc`, `mysys/charset.cc`, the `strings/ctype-*` handlers and
 libmysqlclient (GPL-2.0 with the Universal FOSS Exception for the client).
-This independent BSD implementation uses the Ziran BSD-3-Clause bytes module
+The parts without a server are an independent BSD implementation, which uses the Ziran BSD-3-Clause bytes module
 for UTF-8 sizing and hex encoding, and BSD-3-Clause `ziran/text` for strict
 UTF-8 decoding. MySQL-specific byte boundaries and invalid leads stay local. The adapter owns uppercase conversion and
-the seven MySQL escapes. No upstream source or client library ships with it.
+the seven MySQL escapes. No upstream source ships with it.
 The two string encoders allocate no memory and run in linear time.
 Handle ownership, option typing and attribute accounting are MySQL-specific
 and implemented locally. The ZX string bindings remain unchanged.

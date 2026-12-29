@@ -3,9 +3,12 @@
   "imageFormat": "ZX01",
   "name": "ziran/mysql",
   "license": "BSD-3-Clause",
-  "description": "Offline MySQL C client handles, options, attributes, buffered result traversal and string encoding.",
+  "description": "MySQL C client: connections, queries, prepared statements, results, plugins and binary log through libmysqlclient, and handles, options, results and string encoding without it.",
   "entries": {"mysql": {"source": "mysql.c", "kind": "library"}},
   "dependencies": {"ziran/bytes": "e595aefbad501c9e89b75a71a11a1c70a6c44ef6", "ziran/text": "e5c77a173a5a6c02bd9ef217f4b972cad3242f13"},
-  "hosts": {"include": ["mysql.h"]},
+  "hosts": {
+    "native": "native.json",
+    "include": ["mysql.h", "engine.h", "engine_ops.h", "engine.c", "bridge.h", "mysql_strings.h", "mysql_results.h", "mysql_charset.h", "mysql/client_plugin.h", "my_getopt.h", "my_default.h"]
+  },
   "assets": ["LICENSE"]
 }

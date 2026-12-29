@@ -3,41 +3,65 @@
 
 #include "mysql_strings.h"
 #include "mysql_results.h"
+#include "engine_ops.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>
+#if !__STDC_HOSTED__ && !defined(__GNUC__) && !defined(__clang__) && !defined(_MSC_VER)
+/* A ZX image connects through the provider. */
+#define ZIRAN_MYSQL_ENGINE
+#include <zx.h>
+#endif
 
-/* MySQL 8.4 option numbers. Only the offline subset below is supported. */
+/* MySQL 8.4 option numbers. */
 enum mysql_option {
   MYSQL_OPT_CONNECT_TIMEOUT = 0,
   MYSQL_OPT_COMPRESS,
   MYSQL_OPT_NAMED_PIPE,
-  MYSQL_READ_DEFAULT_FILE = 4,
+  MYSQL_INIT_COMMAND,
+  MYSQL_READ_DEFAULT_FILE,
   MYSQL_READ_DEFAULT_GROUP,
   MYSQL_SET_CHARSET_DIR,
   MYSQL_SET_CHARSET_NAME,
   MYSQL_OPT_LOCAL_INFILE,
   MYSQL_OPT_PROTOCOL,
-  MYSQL_OPT_READ_TIMEOUT = 11,
+  MYSQL_SHARED_MEMORY_BASE_NAME,
+  MYSQL_OPT_READ_TIMEOUT,
   MYSQL_OPT_WRITE_TIMEOUT,
-  MYSQL_REPORT_DATA_TRUNCATION = 14,
-  MYSQL_PLUGIN_DIR = 16,
+  MYSQL_OPT_USE_RESULT,
+  MYSQL_REPORT_DATA_TRUNCATION,
+  MYSQL_OPT_RECONNECT,
+  MYSQL_PLUGIN_DIR,
   MYSQL_DEFAULT_AUTH,
   MYSQL_OPT_BIND,
-  MYSQL_OPT_SSL_CIPHER = 23,
-  MYSQL_OPT_CONNECT_ATTR_RESET = 26,
+  MYSQL_OPT_SSL_KEY,
+  MYSQL_OPT_SSL_CERT,
+  MYSQL_OPT_SSL_CA,
+  MYSQL_OPT_SSL_CAPATH,
+  MYSQL_OPT_SSL_CIPHER,
+  MYSQL_OPT_SSL_CRL,
+  MYSQL_OPT_SSL_CRLPATH,
+  MYSQL_OPT_CONNECT_ATTR_RESET,
   MYSQL_OPT_CONNECT_ATTR_ADD,
   MYSQL_OPT_CONNECT_ATTR_DELETE,
   MYSQL_SERVER_PUBLIC_KEY,
   MYSQL_ENABLE_CLEARTEXT_PLUGIN,
   MYSQL_OPT_CAN_HANDLE_EXPIRED_PASSWORDS,
   MYSQL_OPT_MAX_ALLOWED_PACKET,
-  MYSQL_OPT_SSL_MODE = 35,
+  MYSQL_OPT_NET_BUFFER_LENGTH,
+  MYSQL_OPT_TLS_VERSION,
+  MYSQL_OPT_SSL_MODE,
   MYSQL_OPT_GET_SERVER_PUBLIC_KEY,
   MYSQL_OPT_RETRY_COUNT,
   MYSQL_OPT_OPTIONAL_RESULTSET_METADATA,
-  MYSQL_OPT_TLS_CIPHERSUITES = 40,
-  MYSQL_OPT_SSL_SESSION_DATA = 45,
+  MYSQL_OPT_SSL_FIPS_MODE,
+  MYSQL_OPT_TLS_CIPHERSUITES,
+  MYSQL_OPT_COMPRESSION_ALGORITHMS,
+  MYSQL_OPT_ZSTD_COMPRESSION_LEVEL,
+  MYSQL_OPT_LOAD_DATA_LOCAL_DIR,
+  MYSQL_OPT_USER_PASSWORD,
+  MYSQL_OPT_SSL_SESSION_DATA,
   MYSQL_OPT_TLS_SNI_SERVERNAME
 };
 
@@ -56,6 +80,14 @@ enum mysql_ssl_mode {
   SSL_MODE_VERIFY_CA,
   SSL_MODE_VERIFY_IDENTITY
 };
+
+/* Options that add to earlier ones wait in this list until the client connects. */
+typedef struct zx_mysql_later {
+  struct zx_mysql_later *next;
+  enum mysql_option option;
+  unsigned int factor;
+  char text[];
+} zx_mysql_later;
 
 typedef struct zx_mysql_attribute {
   struct zx_mysql_attribute *next;
@@ -80,21 +112,60 @@ typedef struct character_set {
 
 enum { SERVER_MORE_RESULTS_EXISTS = 8 };
 
-typedef struct st_mysql {
+typedef struct st_mysql MYSQL;
+
+/* What the functions below need from the provider. A MYSQL has these once it connects,
+ * so a program that never does runs without the library. */
+struct zx_mysql_live {
+  int (*option)(MYSQL *, enum mysql_option, const void *, const void *);
+  int (*get_option)(MYSQL *, enum mysql_option, void *);
+  const MY_CHARSET_INFO *(*charset)(MYSQL *);
+  int (*set_charset)(MYSQL *, const char *);
+  unsigned long (*escape)(MYSQL *, char *, const char *, unsigned long, char);
+  void (*close)(MYSQL *);
+  int (*statement)(MYSQL_STMT *, int function, int64_t first, int64_t second);
+};
+
+struct st_mysql {
+#ifdef ZIRAN_MYSQL_ENGINE
+  /* The provider calls RUN, keeps the connection in HANDLE and writes the state, in
+   * this order. */
+  zx_value run;
+  int run_space;
+  zx_value handle;
+  int handle_space;
+#endif
+  ZM_STATE_FIELDS
   char *server_version, *host_info, *info;
-  uint64_t affected_rows, insert_id;
-  unsigned long thread_id;
-  unsigned int protocol_version, field_count, server_status, warning_count;
+  char *host, *user, *passwd, *unix_socket, *db;
+  unsigned int port;
   const MY_CHARSET_INFO *charset;
-  char charset_error[512];
   bool charset_invalid;
   MYSQL_STMT *statements;
   zx_mysql_setting settings[MYSQL_OPT_TLS_SNI_SERVERNAME + 1];
+  /* A bit for each setting that the program made. */
+  uint64_t chosen;
+  zx_mysql_later *later;
   zx_mysql_attribute *attributes;
   size_t attribute_bytes;
-  unsigned int error_code;
   bool allocated;
-} MYSQL;
+  const struct zx_mysql_live *live;
+#ifdef ZIRAN_MYSQL_ENGINE
+  /* Memory behind the texts that a connection lends, and its unbuffered result. */
+  void *details, *charset_texts, *track, *packet;
+  char *stat, *cipher;
+  MY_CHARSET_INFO charset_info;
+  MYSQL_RES *result;
+
+  struct {
+    int (*open)(void **, const char *, void *);
+    int (*read)(void *, char *, unsigned int);
+    void (*close)(void *);
+    int (*error)(void *, char *, unsigned int);
+    void *data;
+  } infile;
+#endif
+};
 
 static inline MYSQL *mysql_init(MYSQL *m) {
   bool allocate = !m;
@@ -116,29 +187,39 @@ static inline unsigned int mysql_errno(MYSQL *m) {
 }
 
 static inline const char *mysql_sqlstate(MYSQL *m) {
-  return m->error_code ? "HY000" : "00000";
+  return m->sqlstate[0] ? m->sqlstate : "00000";
 }
 
 static inline const char *mysql_error(MYSQL *m) {
-  switch (m->error_code) {
-  case 2014:
-    return "Commands out of sync; you can't run this command now";
-  case 2019:
-  case 2074:
-    return m->charset_error;
-  case 2034:
-    return "Invalid parameter number";
-  case 2060:
-    return "There is an attribute with the same name already";
+  return m->error_text;
+}
+
+static inline const char *zx_mysql_text(unsigned int code) {
+  switch (code) {
   case 2008:
     return "MySQL client ran out of memory";
+  case 2013:
+    return "Lost connection to MySQL server during query";
+  case 2014:
+    return "Commands out of sync; you can't run this command now";
+  case 2034:
+    return "Invalid parameter number";
+  case 2054:
+    return "This feature is not implemented yet";
+  case 2060:
+    return "There is an attribute with the same name already";
   default:
     return "";
   }
 }
 
+/* Errors 2019 and 2074 have their text already. */
 static inline int zx_mysql_fail(MYSQL *m, unsigned int code) {
   m->error_code = code;
+  strcpy(m->sqlstate, "HY000");
+  if (code != 2019 && code != 2074) {
+    strcpy(m->error_text, zx_mysql_text(code));
+  }
   return 1;
 }
 
@@ -171,7 +252,7 @@ static inline unsigned int mysql_get_proto_info(MYSQL *m) {
 }
 
 static inline unsigned long mysql_thread_id(MYSQL *m) {
-  return m->thread_id;
+  return (unsigned long)m->thread_id;
 }
 
 static inline const char *mysql_info(MYSQL *m) {
@@ -198,10 +279,35 @@ static inline bool mysql_more_results(MYSQL *m) {
   return (m->server_status & SERVER_MORE_RESULTS_EXISTS) != 0;
 }
 
+/* Keep an option until the client connects. */
+static inline int zx_mysql_wait(MYSQL *m, enum mysql_option opt, unsigned int factor,
+                                const char *text) {
+  size_t size = strlen(text) + 1;
+  zx_mysql_later *l = malloc(sizeof(zx_mysql_later) + size), **end = &m->later;
+  if (!l) {
+    return zx_mysql_fail(m, 2008);
+  }
+  while (*end) {
+    end = &(*end)->next;
+  }
+  l->next = NULL;
+  l->option = opt;
+  l->factor = factor;
+  memcpy(l->text, text, size);
+  *end = l;
+  return 0;
+}
+
 /* A length-encoded integer below 251 fits in one byte. No valid pair
    can reach the next transition at 65536 bytes per component. */
 static inline int mysql_options4(MYSQL *m, enum mysql_option opt, const void *arg1,
                                  const void *arg2) {
+  if (m && m->live) {
+    return m->live->option(m, opt, arg1, arg2);
+  }
+  if (m && opt == MYSQL_OPT_USER_PASSWORD && arg1 && arg2) {
+    return zx_mysql_wait(m, opt, *(const unsigned int *)arg1, arg2);
+  }
   if (!m || opt != MYSQL_OPT_CONNECT_ATTR_ADD) {
     return 1;
   }
@@ -271,6 +377,8 @@ static inline enum zx_mysql_type zx_mysql_type_of(enum mysql_option opt) {
   case MYSQL_OPT_LOCAL_INFILE:
   case MYSQL_OPT_SSL_MODE:
   case MYSQL_OPT_RETRY_COUNT:
+  case MYSQL_OPT_SSL_FIPS_MODE:
+  case MYSQL_OPT_ZSTD_COMPRESSION_LEVEL:
     return ZX_MYSQL_UINT;
   case MYSQL_OPT_COMPRESS:
   case MYSQL_REPORT_DATA_TRUNCATION:
@@ -278,8 +386,10 @@ static inline enum zx_mysql_type zx_mysql_type_of(enum mysql_option opt) {
   case MYSQL_OPT_CAN_HANDLE_EXPIRED_PASSWORDS:
   case MYSQL_OPT_GET_SERVER_PUBLIC_KEY:
   case MYSQL_OPT_OPTIONAL_RESULTSET_METADATA:
+  case MYSQL_OPT_RECONNECT:
     return ZX_MYSQL_BOOL;
   case MYSQL_OPT_MAX_ALLOWED_PACKET:
+  case MYSQL_OPT_NET_BUFFER_LENGTH:
     return ZX_MYSQL_ULONG;
   case MYSQL_READ_DEFAULT_FILE:
   case MYSQL_READ_DEFAULT_GROUP:
@@ -288,7 +398,16 @@ static inline enum zx_mysql_type zx_mysql_type_of(enum mysql_option opt) {
   case MYSQL_PLUGIN_DIR:
   case MYSQL_DEFAULT_AUTH:
   case MYSQL_OPT_BIND:
+  case MYSQL_OPT_SSL_KEY:
+  case MYSQL_OPT_SSL_CERT:
+  case MYSQL_OPT_SSL_CA:
+  case MYSQL_OPT_SSL_CAPATH:
   case MYSQL_OPT_SSL_CIPHER:
+  case MYSQL_OPT_SSL_CRL:
+  case MYSQL_OPT_SSL_CRLPATH:
+  case MYSQL_OPT_TLS_VERSION:
+  case MYSQL_OPT_COMPRESSION_ALGORITHMS:
+  case MYSQL_OPT_LOAD_DATA_LOCAL_DIR:
   case MYSQL_SERVER_PUBLIC_KEY:
   case MYSQL_OPT_TLS_CIPHERSUITES:
   case MYSQL_OPT_SSL_SESSION_DATA:
@@ -303,15 +422,23 @@ static inline int mysql_options(MYSQL *m, enum mysql_option opt, const void *arg
   if (!m) {
     return 1;
   }
+  if (m->live) {
+    return m->live->option(m, opt, arg, NULL);
+  }
   switch (opt) {
+  case MYSQL_INIT_COMMAND:
+    return arg ? zx_mysql_wait(m, opt, 0, arg) : 1;
   case MYSQL_OPT_NAMED_PIPE:
     m->settings[MYSQL_OPT_PROTOCOL].number = MYSQL_PROTOCOL_PIPE;
+    m->chosen |= (uint64_t)1 << MYSQL_OPT_PROTOCOL;
     return 0;
   case MYSQL_OPT_COMPRESS:
     m->settings[opt].flag = true;
+    m->chosen |= (uint64_t)1 << opt;
     return 0;
   case MYSQL_OPT_LOCAL_INFILE:
     m->settings[opt].number = !arg || *(const unsigned int *)arg != 0;
+    m->chosen |= (uint64_t)1 << opt;
     return 0;
   case MYSQL_OPT_CONNECT_ATTR_RESET:
     zx_mysql_remove(m, NULL);
@@ -353,12 +480,16 @@ static inline int mysql_options(MYSQL *m, enum mysql_option opt, const void *arg
   default:
     return 1;
   }
+  m->chosen |= (uint64_t)1 << opt;
   return 0;
 }
 
 static inline int mysql_get_option(MYSQL *m, enum mysql_option opt, const void *arg) {
   if (!m || !arg) {
     return 1;
+  }
+  if (m->live) {
+    return m->live->get_option(m, opt, (void *)arg);
   }
   switch (zx_mysql_type_of(opt)) {
   case ZX_MYSQL_TEXT:
@@ -395,11 +526,20 @@ enum enum_cursor_type {
 
 /* Statements outlive their client until explicitly closed. */
 struct MYSQL_STMT {
+#ifdef ZIRAN_MYSQL_ENGINE
+  /* The provider keeps the statement in HANDLE and writes the state after it. */
+  zx_value handle;
+  int handle_space;
+#endif
+  ZM_STATEMENT_FIELDS
   MYSQL *client;
   MYSQL_STMT *prev, *next;
   unsigned long cursor_type, prefetch_rows;
-  unsigned int error_code;
   bool update_max_length;
+  /* Set once the server has prepared it. */
+  const struct zx_mysql_live *live;
+  /* The results of mysql_stmt_result_metadata that are still in use. */
+  MYSQL_RES *metadata;
 };
 
 static inline MYSQL_STMT *mysql_stmt_init(MYSQL *m) {
@@ -427,24 +567,50 @@ static inline unsigned int mysql_stmt_errno(MYSQL_STMT *stmt) {
 }
 
 static inline const char *mysql_stmt_sqlstate(MYSQL_STMT *stmt) {
-  return stmt->error_code ? "HY000" : "00000";
+  return stmt->sqlstate[0] ? stmt->sqlstate : "00000";
 }
 
 static inline const char *mysql_stmt_error(MYSQL_STMT *stmt) {
-  switch (stmt->error_code) {
-  case 2054:
-    return "This feature is not implemented yet";
-  case 2056:
-    return "Statement closed indirectly because of a preceding mysql_close() call";
-  case 2013:
-    return "Lost connection to MySQL server during query";
-  default:
-    return "";
+  return stmt->error_text;
+}
+
+static inline bool zx_mysql_stmt_fail(MYSQL_STMT *stmt, unsigned int code) {
+  stmt->error_code = code;
+  strcpy(stmt->sqlstate, "HY000");
+  strcpy(stmt->error_text, zx_mysql_text(code));
+  return true;
+}
+
+/* Take a statement away from its client, because of a call of FUNCTION if given. */
+static inline void zx_mysql_detach(MYSQL_STMT *stmt, const char *function) {
+  if (stmt->prev) {
+    stmt->prev->next = stmt->next;
+  } else {
+    stmt->client->statements = stmt->next;
+  }
+  if (stmt->next) {
+    stmt->next->prev = stmt->prev;
+  }
+  stmt->client = NULL;
+  stmt->prev = stmt->next = NULL;
+  if (function) {
+    zx_mysql_stmt_fail(stmt, 2056);
+    snprintf(stmt->error_text, sizeof stmt->error_text,
+             "Statement closed indirectly because of a preceding %s() call", function);
   }
 }
 
 static inline bool mysql_stmt_attr_set(MYSQL_STMT *stmt, enum enum_stmt_attr_type attr,
                                        const void *value) {
+  if (stmt->live && (value || attr != STMT_ATTR_PREFETCH_ROWS)) {
+    unsigned long number = !value ? 0
+                           : attr == STMT_ATTR_UPDATE_MAX_LENGTH
+                               ? *(const bool *)value
+                               : *(const unsigned long *)value;
+    if (stmt->live->statement(stmt, ZM_mysql_stmt_attr_set, attr, (int64_t)number)) {
+      return true;
+    }
+  }
   switch (attr) {
   case STMT_ATTR_UPDATE_MAX_LENGTH:
     stmt->update_max_length = value && *(const bool *)value;
@@ -466,8 +632,7 @@ static inline bool mysql_stmt_attr_set(MYSQL_STMT *stmt, enum enum_stmt_attr_typ
   default:
     break;
   }
-  stmt->error_code = 2054;
-  return true;
+  return zx_mysql_stmt_fail(stmt, 2054);
 }
 
 static inline bool mysql_stmt_attr_get(MYSQL_STMT *stmt, enum enum_stmt_attr_type attr,
@@ -492,40 +657,51 @@ static inline bool mysql_stmt_attr_get(MYSQL_STMT *stmt, enum enum_stmt_attr_typ
 }
 
 static inline bool mysql_stmt_reset(MYSQL_STMT *stmt) {
+  if (stmt->live) {
+    return stmt->live->statement(stmt, ZM_mysql_stmt_reset, 0, 0) != 0;
+  }
   if (!stmt->client) {
-    stmt->error_code = 2013;
-    return true;
+    return zx_mysql_stmt_fail(stmt, 2013);
   }
   /* Before preparation, MySQL preserves both attributes and diagnostics. */
   return false;
 }
 
 static inline bool mysql_stmt_close(MYSQL_STMT *stmt) {
+  bool failed = false;
+  if (stmt->live) {
+    failed = stmt->live->statement(stmt, ZM_mysql_stmt_close, 0, 0) != 0;
+  }
+  while (stmt->metadata) {
+    MYSQL_RES *res = stmt->metadata;
+    stmt->metadata = res->sibling;
+    res->statement = NULL;
+  }
   if (stmt->client) {
-    if (stmt->prev) {
-      stmt->prev->next = stmt->next;
-    } else {
-      stmt->client->statements = stmt->next;
+    if (!stmt->live) {
+      stmt->client->error_code = 0;
+      stmt->client->sqlstate[0] = stmt->client->error_text[0] = 0;
     }
-    if (stmt->next) {
-      stmt->next->prev = stmt->prev;
-    }
-    stmt->client->error_code = 0;
+    zx_mysql_detach(stmt, NULL);
   }
   free(stmt);
-  return false;
+  return failed;
 }
 
 static inline void mysql_close(MYSQL *m) {
   if (!m) {
     return;
   }
+  if (m->live) {
+    m->live->close(m);
+  }
   while (m->statements) {
-    MYSQL_STMT *stmt = m->statements;
-    m->statements = stmt->next;
-    stmt->client = NULL;
-    stmt->prev = stmt->next = NULL;
-    stmt->error_code = 2056;
+    zx_mysql_detach(m->statements, "mysql_close");
+  }
+  while (m->later) {
+    zx_mysql_later *l = m->later;
+    m->later = l->next;
+    free(l);
   }
   zx_mysql_remove(m, NULL);
   for (int i = 0; i <= MYSQL_OPT_TLS_SNI_SERVERNAME; i++) {
@@ -541,4 +717,7 @@ static inline void mysql_close(MYSQL *m) {
 }
 
 #include "mysql_charset.h"
+#ifdef ZIRAN_MYSQL_ENGINE
+#include "engine.h"
+#endif
 #endif

@@ -16,33 +16,40 @@ static inline unsigned long mysql_hex_string(char *to, const char *from,
   return 2 * length;
 }
 
+static inline char zx_mysql_escape_byte(char c) {
+  switch (c) {
+  case 0:
+    c = '0';
+    break;
+  case '\n':
+    c = 'n';
+    break;
+  case '\r':
+    c = 'r';
+    break;
+  case 26:
+    c = 'Z';
+    break;
+  case '\\':
+  case '\'':
+  case '"':
+    break;
+  default:
+    return 0;
+  }
+  return c;
+}
+
 static inline unsigned long mysql_escape_string(char *to, const char *from,
                                                 unsigned long length) {
   unsigned long used = 0;
   for (unsigned long i = 0; i < length; ++i) {
     char c = from[i];
-    switch (c) {
-    case 0:
-      c = '0';
-      break;
-    case '\n':
-      c = 'n';
-      break;
-    case '\r':
-      c = 'r';
-      break;
-    case 26:
-      c = 'Z';
-      break;
-    case '\\':
-    case '\'':
-    case '"':
-      break;
-    default:
-      to[used++] = c;
-      continue;
+    char escaped = zx_mysql_escape_byte(c);
+    if (escaped) {
+      to[used++] = '\\';
+      c = escaped;
     }
-    to[used++] = '\\';
     to[used++] = c;
   }
   to[used] = 0;

@@ -79,6 +79,27 @@ zeros. Check the column pointer to distinguish SQL NULL from an empty value.
 No results are created or freed here. Server queries, unbuffered reads and
 passing native library objects across the ABI are unsupported.
 
+## Character sets and escaping
+
+`mysql_character_set_name` and `mysql_get_character_set_info` report the active
+client character set, initially `latin1`. `MYSQL_SET_CHARSET_NAME` stores a
+preference. Call `mysql_set_character_set(client, "utf8mb4")` to select an
+encoding immediately. Check for zero before escaping. Names are ASCII
+case-insensitive and `utf8` means `utf8mb3`. The portable table covers the
+37 explicit client encodings in `mysql_charset.h`. Host locale detection
+(`auto`) and loading external charset files are unavailable. The directory
+option is reflected in metadata and errors. The header tracks lazy Latin-1
+registration flags within each translation unit.
+
+`mysql_real_escape_string(client, out, input, length)` and
+`mysql_real_escape_string_quote(client, out, input, length, quote)` take
+byte lengths and require separate `2 * length + 1` output storage. They copy
+valid multibyte sequences intact. String quoting protects malformed lead bytes
+when MySQL recognizes a multibyte prefix. Backtick quoting doubles only
+standalone backticks. No server SQL mode is assumed beyond the unconnected
+client defaults. After a failed selection, select a valid charset before reuse.
+The portable escape functions return `(unsigned long)-1` while selection is invalid.
+
 ## Client strings
 
 `<mysql.h>` provides `mysql_hex_string(to, from, length)` and
@@ -94,10 +115,11 @@ parameter binding in a database client. This module does not connect to a server
 ## Compatibility and reuse
 
 Checked Oracle MySQL 8.4.4 `include/mysql.h`, `sql-common/client.cc`,
-`libmysql/libmysql.cc` and
+`libmysql/libmysql.cc`, `mysys/charset.cc`, the `strings/ctype-*` handlers and
 libmysqlclient (GPL-2.0 with the Universal FOSS Exception for the client).
 This independent BSD implementation uses the Ziran BSD-3-Clause bytes module
-for UTF-8 sizing and hex encoding. The adapter owns uppercase conversion and
+for UTF-8 sizing and hex encoding, and BSD-3-Clause `ziran/text` for strict
+UTF-8 decoding. MySQL-specific byte boundaries and invalid leads stay local. The adapter owns uppercase conversion and
 the seven MySQL escapes. No upstream source or client library ships with it.
 The two string encoders allocate no memory and run in linear time.
 Handle ownership, option typing and attribute accounting are MySQL-specific
@@ -116,6 +138,9 @@ MYSQL_CFLAGS="$(mysql_config --cflags)" MYSQL_LIBS="$(mysql_config --libs)" sh m
 ./ziran run modules/mysql/tests/results.c
 ```
 
+`tests/charset.c` compares metadata and byte-for-byte escaping with Oracle,
+including every byte pair for the multibyte encodings and truncated sequences.
+`tests/client.c` directly exercises all five charset APIs on both clients and ZX.
 `tests/results.c` runs the same buffered result checks against both clients.
 Only the native test obtains the Oracle method table from `mysql_init`.
 The linked cursor and packed length rules are specific to MySQL and implemented

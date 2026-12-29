@@ -72,7 +72,16 @@ typedef union zx_mysql_setting {
 
 typedef struct MYSQL_STMT MYSQL_STMT;
 
+typedef struct character_set {
+  unsigned int number, state;
+  const char *csname, *name, *comment, *dir;
+  unsigned int mbminlen, mbmaxlen;
+} MY_CHARSET_INFO;
+
 typedef struct st_mysql {
+  const MY_CHARSET_INFO *charset;
+  char charset_error[512];
+  bool charset_invalid;
   MYSQL_STMT *statements;
   zx_mysql_setting settings[MYSQL_OPT_TLS_SNI_SERVERNAME + 1];
   zx_mysql_attribute *attributes;
@@ -106,6 +115,9 @@ static inline const char *mysql_sqlstate(MYSQL *m) {
 
 static inline const char *mysql_error(MYSQL *m) {
   switch (m->error_code) {
+  case 2019:
+  case 2074:
+    return m->charset_error;
   case 2034:
     return "Invalid parameter number";
   case 2060:
@@ -463,4 +475,6 @@ static inline void mysql_close(MYSQL *m) {
     memset(m, 0, sizeof(MYSQL));
   }
 }
+
+#include "mysql_charset.h"
 #endif

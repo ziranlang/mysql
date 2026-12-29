@@ -11,7 +11,12 @@ cc -std=c99 -DREFERENCE $MYSQL_CFLAGS tests/statements.c $MYSQL_LIBS -o "$work/o
 "$work/oracle-statements"
 cc -std=c99 -DREFERENCE $MYSQL_CFLAGS tests/results.c $MYSQL_LIBS -o "$work/oracle-results"
 "$work/oracle-results"
-for test in trace options statements results; do
+cc -std=c99 $MYSQL_CFLAGS tests/client.c $MYSQL_LIBS -o "$work/oracle-client"
+"$work/oracle-client"
+cc -std=c99 -DREFERENCE $MYSQL_CFLAGS -c tests/charset.c -o "$work/oracle-charset.o"
+cc -std=c99 -Wall -Wextra -Werror -I. ${CHECK_FLAGS:-} tests/charset.c "$work/oracle-charset.o" $MYSQL_LIBS -o "$work/charset"
+"$work/charset"
+for test in trace options statements results client; do
   cc -std=c99 -Wall -Wextra -Werror -I. ${CHECK_FLAGS:-} tests/$test.c -o "$work/$test"
   "$work/$test" > "$work/$test.out"
 done

@@ -4,7 +4,7 @@
 
 #define mysql_hex_string portable_hex
 #define mysql_escape_string portable_escape
-#include "../mysql.h"
+#include "../mysql_strings.h"
 #undef mysql_hex_string
 #undef mysql_escape_string
 

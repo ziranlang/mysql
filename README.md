@@ -1,4 +1,39 @@
-# MySQL client strings
+# Offline MySQL C client
+
+Include `<mysql.h>` in C99. `mysql_init(NULL)` allocates a handle and
+`mysql_init(&storage)` initializes caller-owned `MYSQL` storage. Check for
+NULL, then call `mysql_close` once per successful initialization. It releases
+all owned values and frees only library-allocated handles. Treat `MYSQL` as
+opaque and never copy an initialized handle.
+
+```c
+MYSQL *client = mysql_init(NULL);
+if (!client) return 1;
+unsigned int timeout = 5, saved = 0;
+int failed = mysql_options(client, MYSQL_OPT_CONNECT_TIMEOUT, &timeout) ||
+             mysql_get_option(client, MYSQL_OPT_CONNECT_TIMEOUT, &saved) ||
+             saved != timeout;
+mysql_close(client);
+return failed;
+```
+
+The `mysql_option` enum lists the supported per-handle settings. Set timeouts,
+protocol, retry count, local infile and SSL mode with `unsigned int *`, packet
+size with `unsigned long *` and flags with `bool *`. Read with the same types.
+`MYSQL_OPT_COMPRESS` enables compression and `MYSQL_OPT_NAMED_PIPE` selects
+pipe protocol even with a NULL argument. NULL also enables local infile.
+String setters copy NUL-terminated input. Read into `char *` via its address.
+The returned string is borrowed until replacement or close.
+
+Use `mysql_options4(client, MYSQL_OPT_CONNECT_ATTR_ADD, key, value)` to store
+an attribute. Use `mysql_options` with `MYSQL_OPT_CONNECT_ATTR_DELETE` and a
+key or `MYSQL_OPT_CONNECT_ATTR_RESET` and NULL. The encoded limit is 65,536
+bytes per handle. Check the return code first. `mysql_errno`, `mysql_error`
+and `mysql_sqlstate` retain attribute errors across successful option calls.
+Unsupported options return 1. Global settings and binary ABI compatibility
+are outside this subset. Storing settings performs no I/O or TLS negotiation.
+
+## Client strings
 
 `<mysql.h>` provides `mysql_hex_string(to, from, length)` and
 `mysql_escape_string(to, from, length)`. Pass a byte count and a separate
@@ -12,12 +47,15 @@ parameter binding in a database client. This module does not connect to a server
 
 ## Compatibility and reuse
 
-Checked Oracle MySQL 8.4.4 `include/mysql.h`, `libmysql/libmysql.cc` and
+Checked Oracle MySQL 8.4.4 `include/mysql.h`, `sql-common/client.cc`,
+`libmysql/libmysql.cc` and
 libmysqlclient (GPL-2.0 with the Universal FOSS Exception for the client).
 This independent BSD implementation uses the Ziran BSD-3-Clause bytes module
 for UTF-8 sizing and hex encoding. The adapter owns uppercase conversion and
 the seven MySQL escapes. No upstream source or client library ships with it.
-The C functions allocate no memory and run in linear time.
+The two string encoders allocate no memory and run in linear time.
+Handle ownership, option typing and attribute accounting are MySQL-specific
+and implemented locally. The ZX string bindings remain unchanged.
 
 Run from the SDK root with MySQL 8.4.4 development files on the compiler
 and linker paths. The test rejects other versions and checks lengths, output,
@@ -25,7 +63,11 @@ terminators and guard bytes for every byte and byte pair, empty input, the
 full byte range and UTF-8 text.
 
 ```sh
-cc -std=c99 $(mysql_config --cflags) modules/mysql/tests/reference.c $(mysql_config --libs) -o "$TMPDIR/mysql-reference"
-"$TMPDIR/mysql-reference"
+MYSQL_CFLAGS="$(mysql_config --cflags)" MYSQL_LIBS="$(mysql_config --libs)" sh modules/mysql/tests/compare.sh
 ./ziran run modules/mysql/tests/client.c
+./ziran run modules/mysql/tests/options.c
 ```
+
+The comparison builds `tests/trace.c` twice and diffs defaults, replacements,
+flags, diagnostics and attribute limits. Set `CHECK_FLAGS=-fsanitize=address,undefined`
+to instrument the portable handle tests.

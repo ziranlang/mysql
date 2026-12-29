@@ -2,7 +2,7 @@
 #define MY_GETOPT_INCLUDED
 
 /* The option parser that libmysqlclient exports without a public header. */
-#include "mysql.h"
+#include <mysql.h>
 
 #define GET_NO_ARG 1
 #define GET_BOOL 2

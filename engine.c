@@ -1182,6 +1182,7 @@ static void op_binlog(int64_t *at) {
   Connection *c = connection_at(at[0]);
   MYSQL *my = &c->my;
   int64_t function = at[1], out = at[2];
+  bool calls = at[3] != 0;
   ZmReplication r;
   memcpy(&r, buffer_at((uint64_t)out, sizeof r), sizeof r);
   at[1] = 0;
@@ -1203,7 +1204,7 @@ static void op_binlog(int64_t *at) {
     if (r.gtid_set_encoded_size > INT32_MAX) {
       engine_throw("mysql_binlog_open: the GTID set is too large");
     }
-    if (r.fix_gtid_set) {
+    if (calls) {
       c->log.fix_gtid_set = log_gtids;
     } else {
       c->log.gtid_set_arg =

@@ -3,7 +3,7 @@
 
 /* Functions that libmysqlclient exports without a public header: option files and the
  * hash of a password. */
-#include "mysql.h"
+#include <mysql.h>
 
 /* Memory of a parser: a list of blocks that start with the address of the block before.
  */

@@ -38,7 +38,7 @@ Results, errors and texts behave as in libmysqlclient. A stored result lives in 
 - The library loads its own plugins from its default folder or `LIBMYSQL_PLUGIN_DIR`. `MYSQL_PLUGIN_DIR` is stored, but not used. `mysql_load_plugin` cannot pass arguments.
 - `mysql_plugin_options` sets text options of the library's plugins.
 - Certificates, option files, public keys and files for `LOAD DATA LOCAL` are files of the computer, as in libmysqlclient.
-- `my_getopt.h` and `my_default.h` declare the option parser and option file reader that the library exports without a header.
+- `<my_getopt.h>` and `<my_default.h>` declare the option parser and option file reader that the library exports without a header.
 
 `python3 -B build-linux.py --server` also gets a MySQL server for the tests. `python3 -B tests/engine.py` starts private servers in a temporary folder, runs the test programs natively and from saved ZX images, compares the text and stops the servers.
 

@@ -806,7 +806,7 @@ static inline MYSQL_RES *mysql_use_result(MYSQL *mysql) {
 /* ---- binary log ---- */
 
 static inline int64_t zx_mysql_log(MYSQL *m, int function, MYSQL_RPL *rpl) {
-  int64_t at[ZM_SLOTS] = {0, function, ZM_AT(rpl)};
+  int64_t at[ZM_SLOTS] = {0, function, ZM_AT(rpl), rpl->fix_gtid_set != NULL};
   zx_mysql_start(m);
   int64_t status = zx_mysql_run(m, ZM_OP_BINLOG, at);
   free(m->packet);

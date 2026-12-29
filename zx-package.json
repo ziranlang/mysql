@@ -1,0 +1,11 @@
+{
+  "format": 1,
+  "imageFormat": "ZX01",
+  "name": "ziran/mysql",
+  "license": "BSD-3-Clause",
+  "description": "MySQL client hexadecimal encoding and connection-free string escaping.",
+  "entries": {"mysql": {"source": "mysql.c", "kind": "library"}},
+  "dependencies": {"ziran/bytes": "c4f58ca2c8ae17dc8f2f0b802d8868a25685c79c"},
+  "hosts": {"include": ["mysql.h"]},
+  "assets": ["LICENSE"]
+}

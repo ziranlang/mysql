@@ -2,6 +2,7 @@
 #define ZIRAN_MYSQL_H
 
 #include "mysql_strings.h"
+#include "mysql_results.h"
 #include <stdlib.h>
 #include <stdbool.h>
 #include <string.h>

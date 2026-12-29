@@ -52,7 +52,32 @@ Only no cursor and read-only cursor are accepted. Inspect `mysql_stmt_errno`,
 `mysql_stmt_sqlstate` and `mysql_stmt_error` on the individual statement.
 Before preparation, `mysql_stmt_reset` preserves attributes and diagnostics.
 Closing the client sets statement error 2056. Reset after detachment fails
-with 2013. The module implements no preparation, execution or result handling.
+with 2013. Statement preparation, execution and statement results are unsupported.
+
+## Buffered results in C99
+
+For an existing buffered `MYSQL_RES`, use `mysql_num_rows`, `mysql_num_fields`
+and `mysql_result_metadata` to inspect its shape. `mysql_fetch_fields` and
+`mysql_fetch_field_direct` borrow metadata without moving the field cursor.
+`mysql_fetch_field` advances only when it returns a field. Metadata can be
+absent even when the column count is positive.
+
+`mysql_field_tell` and `mysql_row_tell` identify the next field and row.
+`mysql_field_seek` and `mysql_row_seek` return the old position. Keep row
+positions within the same result. `mysql_data_seek` walks from the first row
+using a zero-based index. Either row seek invalidates `mysql_fetch_lengths`.
+Stop when `mysql_fetch_row` returns NULL. `mysql_eof` reports the stored flag,
+which can already be true before the first buffered row is read.
+
+The caller owns the field array, `MYSQL_DATA` list and lengths buffer (one
+`unsigned long` per column). Set `data_cursor` to the first node or call
+`mysql_data_seek(result, 0)`. Each row uses MySQL's packed layout. Non-NULL
+values occupy consecutive bytes with one terminator each. SQL NULL has a NULL
+pointer and occupies no bytes. The extra pointer at `row[field_count]` points
+just beyond the last terminator. This lets `mysql_fetch_lengths` count embedded
+zeros. Check the column pointer to distinguish SQL NULL from an empty value.
+No results are created or freed here. Server queries, unbuffered reads and
+passing native library objects across the ABI are unsupported.
 
 ## Client strings
 
@@ -88,8 +113,13 @@ MYSQL_CFLAGS="$(mysql_config --cflags)" MYSQL_LIBS="$(mysql_config --libs)" sh m
 ./ziran run modules/mysql/tests/client.c
 ./ziran run modules/mysql/tests/options.c
 ./ziran run modules/mysql/tests/statements.c
+./ziran run modules/mysql/tests/results.c
 ```
 
+`tests/results.c` runs the same buffered result checks against both clients.
+Only the native test obtains the Oracle method table from `mysql_init`.
+The linked cursor and packed length rules are specific to MySQL and implemented
+locally without allocating or copying rows.
 The same `tests/statements.c` assertions run against Oracle and the portable
 header, including both close orders and statement-specific errors.
 The comparison builds `tests/trace.c` twice and diffs defaults, replacements,

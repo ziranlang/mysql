@@ -9,7 +9,9 @@ cc -std=c99 -DREFERENCE $MYSQL_CFLAGS tests/trace.c $MYSQL_LIBS -o "$work/oracle
 "$work/oracle" > "$work/expected"
 cc -std=c99 -DREFERENCE $MYSQL_CFLAGS tests/statements.c $MYSQL_LIBS -o "$work/oracle-statements"
 "$work/oracle-statements"
-for test in trace options statements; do
+cc -std=c99 -DREFERENCE $MYSQL_CFLAGS tests/results.c $MYSQL_LIBS -o "$work/oracle-results"
+"$work/oracle-results"
+for test in trace options statements results; do
   cc -std=c99 -Wall -Wextra -Werror -I. ${CHECK_FLAGS:-} tests/$test.c -o "$work/$test"
   "$work/$test" > "$work/$test.out"
 done

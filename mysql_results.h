@@ -1,9 +1,12 @@
 #ifndef ZIRAN_MYSQL_RESULTS_H
 #define ZIRAN_MYSQL_RESULTS_H
 
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 
 enum enum_field_types {
   MYSQL_TYPE_DECIMAL, MYSQL_TYPE_TINY, MYSQL_TYPE_SHORT, MYSQL_TYPE_LONG,
@@ -44,7 +47,12 @@ typedef struct MYSQL_DATA {
   unsigned int fields;
 } MYSQL_DATA;
 
-/* Borrowed buffered storage only. No server or unbuffered read state. */
+enum net_async_status {
+  NET_ASYNC_COMPLETE, NET_ASYNC_NOT_READY, NET_ASYNC_ERROR,
+  NET_ASYNC_COMPLETE_NO_MORE_RESULTS
+};
+
+/* Caller-assembled views leave owned false and tail NULL. */
 typedef struct MYSQL_RES {
   uint64_t row_count;
   MYSQL_FIELD *fields;
@@ -55,6 +63,8 @@ typedef struct MYSQL_RES {
   unsigned int field_count, current_field;
   bool eof;
   enum enum_resultset_metadata metadata;
+  bool owned;
+  MYSQL_ROWS *tail;
 } MYSQL_RES;
 
 static inline uint64_t mysql_num_rows(MYSQL_RES *res) { return res->row_count; }
@@ -128,6 +138,143 @@ static inline unsigned long *mysql_fetch_lengths(MYSQL_RES *res) {
     if (start) end = start;
   }
   return res->lengths;
+}
+
+static inline enum net_async_status mysql_fetch_row_nonblocking(MYSQL_RES *res,
+                                                               MYSQL_ROW *row) {
+  if (!row) return NET_ASYNC_ERROR;
+  *row = NULL;
+  if (!res || !res->data) return NET_ASYNC_ERROR;
+  /* Unlike blocking fetch, buffered EOF leaves current_row intact. */
+  if (res->data_cursor) *row = mysql_fetch_row(res);
+  return NET_ASYNC_COMPLETE;
+}
+
+static inline void mysql_free_result(MYSQL_RES *res) {
+  if (!res || !res->owned) return;
+  MYSQL_ROWS *row = res->data->data;
+  while (row) {
+    MYSQL_ROWS *next = row->next;
+    free(row);
+    row = next;
+  }
+  free(res->fields);
+  free(res->lengths);
+  free(res->data);
+  free(res);
+}
+
+static inline enum net_async_status mysql_free_result_nonblocking(MYSQL_RES *res) {
+  mysql_free_result(res);
+  return NET_ASYNC_COMPLETE;
+}
+
+/* Store metadata and all of its length-delimited strings in one allocation.
+   Private extensions have no portable size or ownership contract. */
+static inline MYSQL_FIELD *zx_mysql_copy_fields(const MYSQL_FIELD *fields,
+                                                size_t count) {
+  if (count > SIZE_MAX / sizeof(MYSQL_FIELD)) return NULL;
+  size_t size = count * sizeof(MYSQL_FIELD);
+  for (size_t i = 0; i < count; ++i) {
+    const MYSQL_FIELD *f = &fields[i];
+    if (f->extension) return NULL;
+    const char *strings[] = {f->name, f->org_name, f->table, f->org_table,
+                             f->db, f->catalog, f->def};
+    unsigned int lengths[] = {f->name_length, f->org_name_length, f->table_length,
+                              f->org_table_length, f->db_length, f->catalog_length,
+                              f->def_length};
+    for (int j = 0; j < 7; ++j) {
+      if (!strings[j]) {
+        if (lengths[j]) return NULL;
+        continue;
+      }
+      if (lengths[j] >= SIZE_MAX - size) return NULL;
+      size += (size_t)lengths[j] + 1;
+    }
+  }
+  MYSQL_FIELD *copy = malloc(size);
+  if (!copy) return NULL;
+  memcpy(copy, fields, count * sizeof(*copy));
+  char *dest = (char *)(copy + count);
+  for (size_t i = 0; i < count; ++i) {
+    MYSQL_FIELD *f = &copy[i];
+    char **strings[] = {&f->name, &f->org_name, &f->table, &f->org_table,
+                        &f->db, &f->catalog, &f->def};
+    unsigned int lengths[] = {f->name_length, f->org_name_length, f->table_length,
+                              f->org_table_length, f->db_length, f->catalog_length,
+                              f->def_length};
+    for (int j = 0; j < 7; ++j) {
+      if (!*strings[j]) continue;
+      memcpy(dest, *strings[j], lengths[j]);
+      *strings[j] = dest;
+      dest += lengths[j];
+      *dest++ = 0;
+    }
+  }
+  return copy;
+}
+
+/* Import caller-provided metadata and binary rows without a server handle. */
+static inline MYSQL_RES *zx_mysql_buffer_create(unsigned int count,
+                                                 const MYSQL_FIELD *fields) {
+  if (!count) return NULL;
+  MYSQL_RES *res = calloc(1, sizeof(*res));
+  if (!res) return NULL;
+  res->data = calloc(1, sizeof(MYSQL_DATA));
+  if (!res->data) {
+    free(res);
+    return NULL;
+  }
+  res->owned = true;
+  res->eof = true;
+  res->field_count = res->data->fields = count;
+  res->lengths = calloc(count, sizeof(unsigned long));
+  if (fields) {
+    res->fields = zx_mysql_copy_fields(fields, count);
+    res->metadata = RESULTSET_METADATA_FULL;
+  }
+  if (!res->lengths || (fields && !res->fields)) {
+    mysql_free_result(res);
+    return NULL;
+  }
+  return res;
+}
+
+static inline int zx_mysql_buffer_append(MYSQL_RES *res, const char *const *values,
+                                         const unsigned long *lengths) {
+  if (!res || !res->owned || !values || !lengths || res->row_count == UINT64_MAX)
+    return 1;
+  size_t count = res->field_count;
+  if (count >= (SIZE_MAX - sizeof(MYSQL_ROWS)) / sizeof(char *)) return 1;
+  size_t size = sizeof(MYSQL_ROWS) + (count + 1) * sizeof(char *);
+  for (size_t i = 0; i < count; ++i) {
+    if (!values[i]) continue;
+    if (lengths[i] >= SIZE_MAX - size) return 1;
+    size += (size_t)lengths[i] + 1;
+  }
+  if (size > PTRDIFF_MAX || size > ULONG_MAX) return 1;
+  /* One allocation keeps row offsets stable and failed appends atomic. */
+  MYSQL_ROWS *node = malloc(size);
+  if (!node) return 1;
+  node->next = NULL;
+  node->data = (char **)(node + 1);
+  char *packed = (char *)(node->data + count + 1);
+  char *dest = packed;
+  for (size_t i = 0; i < count; ++i) {
+    node->data[i] = values[i] ? dest : NULL;
+    if (!values[i]) continue;
+    memcpy(dest, values[i], lengths[i]);
+    dest += lengths[i];
+    *dest++ = 0;
+  }
+  node->data[count] = dest;
+  node->length = (unsigned long)(dest - packed);
+  if (res->tail) res->tail->next = node;
+  else res->data->data = node;
+  res->tail = node;
+  if (!res->data_cursor) res->data_cursor = node;
+  res->data->rows = ++res->row_count;
+  return 0;
 }
 
 #endif

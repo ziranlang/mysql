@@ -69,14 +69,37 @@ using a zero-based index. Either row seek invalidates `mysql_fetch_lengths`.
 Stop when `mysql_fetch_row` returns NULL. `mysql_eof` reports the stored flag,
 which can already be true before the first buffered row is read.
 
-The caller owns the field array, `MYSQL_DATA` list and lengths buffer (one
+`mysql_fetch_row_nonblocking(result, &row)` completes immediately with
+`NET_ASYNC_COMPLETE` for buffered data. It shares the blocking cursor. At the
+end it writes NULL and keeps the previous row available to `mysql_fetch_lengths`.
+A blocking fetch at the end clears that row.
+
+### Owned buffers
+
+Use `zx_mysql_buffer_create(column_count, fields)` to import a positive number
+of columns. Pass NULL for absent metadata. The helper copies each field string
+using its declared byte length. Private field extensions are unsupported. Check
+for NULL on failure. `zx_mysql_buffer_append(result, values, lengths)` copies
+one row from arrays of `const char *` and `unsigned long`, one entry per column.
+A NULL pointer represents SQL NULL. Non-NULL values can contain zero bytes.
+Failed appends return 1 without changing the buffer. Appending at the end of
+an exhausted cursor makes the new row available on the next fetch.
+
+Call `mysql_free_result` or `mysql_free_result_nonblocking` once to release
+all rows, metadata and the result itself. The latter returns `NET_ASYNC_COMPLETE`.
+Both accept NULL. All borrowed pointers into the owned result expire on free.
+
+### Borrowed buffers
+
+For a zero-initialized caller-owned `MYSQL_RES`, both free functions leave
+storage untouched. The caller owns the field array, `MYSQL_DATA` list and lengths buffer (one
 `unsigned long` per column). Set `data_cursor` to the first node or call
 `mysql_data_seek(result, 0)`. Each row uses MySQL's packed layout. Non-NULL
 values occupy consecutive bytes with one terminator each. SQL NULL has a NULL
 pointer and occupies no bytes. The extra pointer at `row[field_count]` points
 just beyond the last terminator. This lets `mysql_fetch_lengths` count embedded
 zeros. Check the column pointer to distinguish SQL NULL from an empty value.
-No results are created or freed here. Server queries, unbuffered reads and
+Server queries, unbuffered reads and
 passing native library objects across the ABI are unsupported.
 
 ## Character sets and escaping
@@ -141,7 +164,8 @@ MYSQL_CFLAGS="$(mysql_config --cflags)" MYSQL_LIBS="$(mysql_config --libs)" sh m
 `tests/charset.c` compares metadata and byte-for-byte escaping with Oracle,
 including every byte pair for the multibyte encodings and truncated sequences.
 `tests/client.c` directly exercises all five charset APIs on both clients and ZX.
-`tests/results.c` runs the same buffered result checks against both clients.
+`tests/results.c` checks buffered traversal and NULL releases on both clients.
+Owned buffers use the module's allocator and are tested on native C and ZX.
 Only the native test obtains the Oracle method table from `mysql_init`.
 The linked cursor and packed length rules are specific to MySQL and implemented
 locally without allocating or copying rows.

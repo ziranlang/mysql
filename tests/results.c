@@ -63,8 +63,67 @@ int main(void) {
       !mysql_fetch_lengths(&res)) return 10;
   mysql_data_seek(&res, (uint64_t)1 << 32);
   if (mysql_row_tell(&res) || mysql_fetch_lengths(&res) || mysql_fetch_row(&res)) return 11;
+  MYSQL_ROW row = a;
+  if (mysql_fetch_row_nonblocking(&res, &row) != NET_ASYNC_COMPLETE || row) return 12;
+  mysql_data_seek(&res, 0);
+  if (mysql_fetch_row_nonblocking(&res, &row) != NET_ASYNC_COMPLETE || row != a ||
+      mysql_row_tell(&res) != &second || mysql_fetch_lengths(&res)[0] != 3 ||
+      mysql_fetch_row(&res) != b) return 13;
+  if (mysql_fetch_row_nonblocking(&res, &row) != NET_ASYNC_COMPLETE || row ||
+      mysql_fetch_lengths(&res) != lengths || lengths[1] != 2 ||
+      mysql_fetch_row(&res) || mysql_fetch_lengths(&res)) return 14;
+  mysql_free_result(NULL);
+  if (mysql_free_result_nonblocking(NULL) != NET_ASYNC_COMPLETE) return 15;
 #ifdef REFERENCE
   mysql_close(client);
+#else
+  char label[] = "payload";
+  fields[0].name = label;
+  fields[0].name_length = 7;
+  fields[0].def = packed;
+  fields[0].def_length = 3;
+  MYSQL_RES *owned = zx_mysql_buffer_create(3, fields);
+  if (!owned || mysql_num_rows(owned) || mysql_num_fields(owned) != 3 ||
+      mysql_result_metadata(owned) != RESULTSET_METADATA_FULL ||
+      mysql_fetch_row_nonblocking(owned, &row) != NET_ASYNC_COMPLETE || row) return 16;
+  const char *values[] = {packed, NULL, ""};
+  unsigned long sizes[] = {3, 0, 0};
+  if (zx_mysql_buffer_append(owned, values, sizes)) return 17;
+  MYSQL_ROW_OFFSET start = mysql_row_tell(owned);
+  sizes[0] = ~0UL;
+  if (!zx_mysql_buffer_append(owned, values, sizes) ||
+      mysql_num_rows(owned) != 1 || mysql_row_tell(owned) != start) return 27;
+  sizes[0] = 3;
+  label[0] = 'X';
+  packed[0] = 'X';
+  field = mysql_fetch_field(owned);
+  if (!field || strcmp(field->name, "payload") || memcmp(field->def, "a\0b", 4) ||
+      field->type != MYSQL_TYPE_BLOB) return 18;
+  values[0] = NULL;
+  values[2] = NULL;
+  if (zx_mysql_buffer_append(owned, values, sizes) || mysql_num_rows(owned) != 2 ||
+      mysql_row_tell(owned) != start) return 19;
+  if (mysql_fetch_row_nonblocking(owned, &row) != NET_ASYNC_COMPLETE || !row ||
+      memcmp(row[0], "a\0b", 4) || row[1] || !row[2] || row[2][0] ||
+      mysql_fetch_lengths(owned)[0] != 3) return 20;
+  row = mysql_fetch_row(owned);
+  if (!row || row[0] || row[1] || row[2] || mysql_fetch_lengths(owned)[0]) return 21;
+  if (mysql_row_seek(owned, start) || !mysql_fetch_row(owned)) return 22;
+  mysql_free_result(owned);
+  owned = zx_mysql_buffer_create(3, NULL);
+  if (!owned || mysql_fetch_fields(owned) ||
+      mysql_result_metadata(owned) != RESULTSET_METADATA_NONE ||
+      zx_mysql_buffer_append(owned, values, sizes) ||
+      mysql_free_result_nonblocking(owned) != NET_ASYNC_COMPLETE) return 23;
+  fields[0].name = NULL;
+  if (zx_mysql_buffer_create(3, fields) || zx_mysql_buffer_create(0, NULL) ||
+      !zx_mysql_buffer_append(&res, values, sizes)) return 24;
+  mysql_free_result(&res);
+  if (mysql_free_result_nonblocking(&res) != NET_ASYNC_COMPLETE ||
+      mysql_fetch_fields(&res) != fields) return 25;
+  owned = zx_mysql_buffer_create(1, NULL);
+  if (!owned) return 26;
+  mysql_free_result(owned);
 #endif
   return 0;
 }

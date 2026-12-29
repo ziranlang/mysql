@@ -78,7 +78,13 @@ typedef struct character_set {
   unsigned int mbminlen, mbmaxlen;
 } MY_CHARSET_INFO;
 
+enum { SERVER_MORE_RESULTS_EXISTS = 8 };
+
 typedef struct st_mysql {
+  char *server_version, *host_info, *info;
+  uint64_t affected_rows, insert_id;
+  unsigned long thread_id;
+  unsigned int protocol_version, field_count, server_status, warning_count;
   const MY_CHARSET_INFO *charset;
   char charset_error[512];
   bool charset_invalid;
@@ -115,6 +121,8 @@ static inline const char *mysql_sqlstate(MYSQL *m) {
 
 static inline const char *mysql_error(MYSQL *m) {
   switch (m->error_code) {
+  case 2014:
+    return "Commands out of sync; you can't run this command now";
   case 2019:
   case 2074:
     return m->charset_error;
@@ -132,6 +140,62 @@ static inline const char *mysql_error(MYSQL *m) {
 static inline int zx_mysql_fail(MYSQL *m, unsigned int code) {
   m->error_code = code;
   return 1;
+}
+
+static inline const char *mysql_get_server_info(MYSQL *m) {
+  return m->server_version;
+}
+
+static inline unsigned long mysql_get_server_version(MYSQL *m) {
+  if (!m->server_version) {
+    zx_mysql_fail(m, 2014);
+    return 0;
+  }
+  char *part = m->server_version;
+  unsigned long version = 0;
+  for (int i = 0; i < 3; ++i) {
+    version = version * 100 + strtoul(part, &part, 10);
+    if (*part) {
+      ++part;
+    }
+  }
+  return version;
+}
+
+static inline const char *mysql_get_host_info(MYSQL *m) {
+  return m->host_info;
+}
+
+static inline unsigned int mysql_get_proto_info(MYSQL *m) {
+  return m->protocol_version;
+}
+
+static inline unsigned long mysql_thread_id(MYSQL *m) {
+  return m->thread_id;
+}
+
+static inline const char *mysql_info(MYSQL *m) {
+  return m ? m->info : NULL;
+}
+
+static inline uint64_t mysql_affected_rows(MYSQL *m) {
+  return m->affected_rows;
+}
+
+static inline uint64_t mysql_insert_id(MYSQL *m) {
+  return m->insert_id;
+}
+
+static inline unsigned int mysql_field_count(MYSQL *m) {
+  return m->field_count;
+}
+
+static inline unsigned int mysql_warning_count(MYSQL *m) {
+  return m->warning_count;
+}
+
+static inline bool mysql_more_results(MYSQL *m) {
+  return (m->server_status & SERVER_MORE_RESULTS_EXISTS) != 0;
 }
 
 /* A length-encoded integer below 251 fits in one byte. No valid pair

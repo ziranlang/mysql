@@ -33,6 +33,19 @@ and `mysql_sqlstate` retain attribute errors across successful option calls.
 Unsupported options return 1. Global settings and binary ABI compatibility
 are outside this subset. Storing settings performs no I/O or TLS negotiation.
 
+## Handle metadata
+
+`mysql_get_host_info`, `mysql_get_proto_info`, `mysql_thread_id` and
+`mysql_get_server_info` read stored connection metadata.
+`mysql_get_server_version` converts a version such as `8.4.4-commercial` to
+80404. With no server version it returns zero and sets error 2014 (`HY000`).
+
+`mysql_info`, `mysql_affected_rows`, `mysql_insert_id`, `mysql_field_count`
+and `mysql_warning_count` read result status. `mysql_more_results`
+tests the `SERVER_MORE_RESULTS_EXISTS` bit without advancing the result.
+Strings are borrowed. Fresh handles have NULL strings and zero counters.
+The offline client does not populate metadata from a live session.
+
 ## Offline statements
 
 `mysql_stmt_init(client)` allocates an unprepared `MYSQL_STMT`. Check for
@@ -163,7 +176,9 @@ MYSQL_CFLAGS="$(mysql_config --cflags)" MYSQL_LIBS="$(mysql_config --libs)" sh m
 
 `tests/charset.c` compares metadata and byte-for-byte escaping with Oracle,
 including every byte pair for the multibyte encodings and truncated sequences.
-`tests/client.c` directly exercises all five charset APIs on both clients and ZX.
+`tests/client.c` checks charset APIs, disconnected diagnostics and public
+metadata fields on both clients and ZX. The getters reuse the handle and C99
+`strtoul` for the MySQL-specific version encoding.
 `tests/results.c` checks buffered traversal and NULL releases on both clients.
 Owned buffers use the module's allocator and are tested on native C and ZX.
 Only the native test obtains the Oracle method table from `mysql_init`.

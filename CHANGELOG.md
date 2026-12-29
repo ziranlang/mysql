@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Read MySQL server metadata, result counters, warnings and pending result status.
 - Select MySQL client character sets and escape strings and identifiers across multibyte boundaries.
 - Own and release buffered MySQL rows and fields, seek cursors and fetch binary data without blocking.
 

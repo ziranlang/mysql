@@ -33,6 +33,27 @@ and `mysql_sqlstate` retain attribute errors across successful option calls.
 Unsupported options return 1. Global settings and binary ABI compatibility
 are outside this subset. Storing settings performs no I/O or TLS negotiation.
 
+## Offline statements
+
+`mysql_stmt_init(client)` allocates an unprepared `MYSQL_STMT`. Check for
+NULL. Call `mysql_stmt_close(stmt)` once for every successful allocation,
+even if `mysql_close(client)` has already detached the statement.
+
+`mysql_stmt_attr_set` and `mysql_stmt_attr_get` return false on success.
+Pass a pointer to the indicated value for each attribute.
+
+| Attribute | Type | Default | NULL setter |
+| --- | --- | --- | --- |
+| `STMT_ATTR_UPDATE_MAX_LENGTH` | `bool` | false | clears flag |
+| `STMT_ATTR_CURSOR_TYPE` | `unsigned long` | `CURSOR_TYPE_NO_CURSOR` | clears cursor |
+| `STMT_ATTR_PREFETCH_ROWS` | `unsigned long` | 1 | fails and retains value |
+
+Only no cursor and read-only cursor are accepted. Inspect `mysql_stmt_errno`,
+`mysql_stmt_sqlstate` and `mysql_stmt_error` on the individual statement.
+Before preparation, `mysql_stmt_reset` preserves attributes and diagnostics.
+Closing the client sets statement error 2056. Reset after detachment fails
+with 2013. The module implements no preparation, execution or result handling.
+
 ## Client strings
 
 `<mysql.h>` provides `mysql_hex_string(to, from, length)` and
@@ -66,8 +87,11 @@ full byte range and UTF-8 text.
 MYSQL_CFLAGS="$(mysql_config --cflags)" MYSQL_LIBS="$(mysql_config --libs)" sh modules/mysql/tests/compare.sh
 ./ziran run modules/mysql/tests/client.c
 ./ziran run modules/mysql/tests/options.c
+./ziran run modules/mysql/tests/statements.c
 ```
 
+The same `tests/statements.c` assertions run against Oracle and the portable
+header, including both close orders and statement-specific errors.
 The comparison builds `tests/trace.c` twice and diffs defaults, replacements,
 flags, diagnostics and attribute limits. Set `CHECK_FLAGS=-fsanitize=address,undefined`
 to instrument the portable handle tests.

@@ -69,7 +69,10 @@ typedef union zx_mysql_setting {
   bool flag;
 } zx_mysql_setting;
 
+typedef struct MYSQL_STMT MYSQL_STMT;
+
 typedef struct st_mysql {
+  MYSQL_STMT *statements;
   zx_mysql_setting settings[MYSQL_OPT_TLS_SNI_SERVERNAME + 1];
   zx_mysql_attribute *attributes;
   size_t attribute_bytes;
@@ -299,9 +302,153 @@ static inline int mysql_get_option(MYSQL *m, enum mysql_option opt, const void *
   return 0;
 }
 
+enum enum_stmt_attr_type {
+  STMT_ATTR_UPDATE_MAX_LENGTH,
+  STMT_ATTR_CURSOR_TYPE,
+  STMT_ATTR_PREFETCH_ROWS
+};
+
+enum enum_cursor_type {
+  CURSOR_TYPE_NO_CURSOR = 0,
+  CURSOR_TYPE_READ_ONLY = 1,
+  CURSOR_TYPE_FOR_UPDATE = 2,
+  CURSOR_TYPE_SCROLLABLE = 4,
+  PARAMETER_COUNT_AVAILABLE = 8
+};
+
+/* Statements outlive their client until explicitly closed. */
+struct MYSQL_STMT {
+  MYSQL *client;
+  MYSQL_STMT *prev, *next;
+  unsigned long cursor_type, prefetch_rows;
+  unsigned int error_code;
+  bool update_max_length;
+};
+
+static inline MYSQL_STMT *mysql_stmt_init(MYSQL *m) {
+  if (!m) {
+    return NULL;
+  }
+  MYSQL_STMT *stmt = malloc(sizeof(*stmt));
+  if (!stmt) {
+    zx_mysql_fail(m, 2008);
+    return NULL;
+  }
+  memset(stmt, 0, sizeof(*stmt));
+  stmt->prefetch_rows = 1;
+  stmt->client = m;
+  stmt->next = m->statements;
+  if (stmt->next) {
+    stmt->next->prev = stmt;
+  }
+  m->statements = stmt;
+  return stmt;
+}
+
+static inline unsigned int mysql_stmt_errno(MYSQL_STMT *stmt) {
+  return stmt->error_code;
+}
+
+static inline const char *mysql_stmt_sqlstate(MYSQL_STMT *stmt) {
+  return stmt->error_code ? "HY000" : "00000";
+}
+
+static inline const char *mysql_stmt_error(MYSQL_STMT *stmt) {
+  switch (stmt->error_code) {
+  case 2054:
+    return "This feature is not implemented yet";
+  case 2056:
+    return "Statement closed indirectly because of a preceding mysql_close() call";
+  case 2013:
+    return "Lost connection to MySQL server during query";
+  default:
+    return "";
+  }
+}
+
+static inline bool mysql_stmt_attr_set(MYSQL_STMT *stmt, enum enum_stmt_attr_type attr,
+                                       const void *value) {
+  switch (attr) {
+  case STMT_ATTR_UPDATE_MAX_LENGTH:
+    stmt->update_max_length = value && *(const bool *)value;
+    return false;
+  case STMT_ATTR_CURSOR_TYPE: {
+    unsigned long cursor = value ? *(const unsigned long *)value : 0;
+    if (cursor > CURSOR_TYPE_READ_ONLY) {
+      break;
+    }
+    stmt->cursor_type = cursor;
+    return false;
+  }
+  case STMT_ATTR_PREFETCH_ROWS:
+    if (!value) {
+      return true;
+    }
+    stmt->prefetch_rows = *(const unsigned long *)value;
+    return false;
+  default:
+    break;
+  }
+  stmt->error_code = 2054;
+  return true;
+}
+
+static inline bool mysql_stmt_attr_get(MYSQL_STMT *stmt, enum enum_stmt_attr_type attr,
+                                       void *value) {
+  if (!value) {
+    return true;
+  }
+  switch (attr) {
+  case STMT_ATTR_UPDATE_MAX_LENGTH:
+    *(bool *)value = stmt->update_max_length;
+    break;
+  case STMT_ATTR_CURSOR_TYPE:
+    *(unsigned long *)value = stmt->cursor_type;
+    break;
+  case STMT_ATTR_PREFETCH_ROWS:
+    *(unsigned long *)value = stmt->prefetch_rows;
+    break;
+  default:
+    return true;
+  }
+  return false;
+}
+
+static inline bool mysql_stmt_reset(MYSQL_STMT *stmt) {
+  if (!stmt->client) {
+    stmt->error_code = 2013;
+    return true;
+  }
+  /* Before preparation, MySQL preserves both attributes and diagnostics. */
+  return false;
+}
+
+static inline bool mysql_stmt_close(MYSQL_STMT *stmt) {
+  if (stmt->client) {
+    if (stmt->prev) {
+      stmt->prev->next = stmt->next;
+    } else {
+      stmt->client->statements = stmt->next;
+    }
+    if (stmt->next) {
+      stmt->next->prev = stmt->prev;
+    }
+    stmt->client->error_code = 0;
+  }
+  free(stmt);
+  return false;
+}
+
 static inline void mysql_close(MYSQL *m) {
   if (!m) {
     return;
+  }
+  while (m->statements) {
+    MYSQL_STMT *stmt = m->statements;
+    m->statements = stmt->next;
+    stmt->client = NULL;
+    stmt->prev = stmt->next = NULL;
+    stmt->error_code = 2056;
   }
   zx_mysql_remove(m, NULL);
   for (int i = 0; i <= MYSQL_OPT_TLS_SNI_SERVERNAME; i++) {

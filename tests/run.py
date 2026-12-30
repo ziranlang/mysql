@@ -69,12 +69,11 @@ def compare(work, name, place, settings):
 
 
 def run(work, place, names, built):
-    with SERVERS[place]() as settings, ThreadPoolExecutor(2) as pool:
-        def check(name):
+    # One program at a time: they list tables, read the binary log and end sessions of the whole server.
+    with SERVERS[place]() as settings:
+        for name in names:
             built[name].result()
-            return compare(work, name, place, settings)
-        for line in pool.map(check, names):
-            print(line, flush=True)
+            print(compare(work, name, place, settings), flush=True)
 
 
 def main():

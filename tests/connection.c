@@ -169,16 +169,18 @@ static void waiting(void) {
   MYSQL *m = mysql_init(NULL);
   char user[] = "tester";
   enum net_async_status status;
-  bool stages = false;
+  bool waited = false, stages = false;
   printf("stage %d\n", mysql_get_connect_nonblocking_stage(m));
   while ((status = mysql_real_connect_nonblocking(m, NULL, user, "", "test", 0, path,
                                                   0)) == NET_ASYNC_NOT_READY) {
     enum connect_stage stage = mysql_get_connect_nonblocking_stage(m);
+    waited = true;
     stages =
         stages || (stage > CONNECT_STAGE_NOT_STARTED && stage < CONNECT_STAGE_COMPLETE);
   }
-  printf("connected %d, had stages %d, now %d\n", status, stages,
-         mysql_get_connect_nonblocking_stage(m));
+  /* A server that answers at once leaves nothing to wait for. */
+  CHECK(!waited || stages);
+  printf("connected %d, now %d\n", status, mysql_get_connect_nonblocking_stage(m));
   const char sql[] = "SELECT 1 AS a; SELECT 'b' AS b";
   CHECK(!mysql_set_server_option(m, MYSQL_OPTION_MULTI_STATEMENTS_ON));
   while ((status = mysql_real_query_nonblocking(m, sql, sizeof sql - 1)) ==
@@ -232,12 +234,17 @@ static void ending(void) {
   CHECK(mysql_real_connect(other, NULL, "tester", "", "test", 0, path, 0));
   unsigned long id = mysql_thread_id(other);
   CHECK(!mysql_kill(m, id));
-  /* The first answer after it can still be the end of the old connection. */
-  CHECK(!mysql_ping(other) || !mysql_ping(other));
+  /* The old connection can answer until the server has ended it. */
+  while (mysql_thread_id(other) == id) {
+    mysql_ping(other);
+    test_wait();
+  }
   printf("new id: %d\n", mysql_thread_id(other) != id);
   show_query(other, "SELECT 'back'");
   mysql_close(other);
-  CHECK(mysql_kill(m, id));
+  while (!mysql_kill(m, id)) {
+    test_wait();
+  }
   printf("killed twice: %u\n", mysql_errno(m));
   CHECK(!mysql_dump_debug_info(m));
   CHECK(!mysql_refresh(m, REFRESH_TABLES | REFRESH_STATUS));
@@ -246,7 +253,7 @@ static void ending(void) {
 
 /* Stop a server that the tests start again. */
 static void stopping(void) {
-  for (int tries = 0; tries < 2000; tries++) {
+  for (int tries = 0; tries < 6000; tries++) {
     MYSQL *m = mysql_init(NULL);
     bool done = mysql_real_connect(m, NULL, "root", "", NULL, 0,
                                    getenv("MYSQL_TEST_SPARE"), 0) &&

@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 import subprocess
 from tempfile import TemporaryDirectory
+from threading import Lock
 
 from run import native, output
 from server import SERVER, server
@@ -19,6 +20,8 @@ from server import SERVER, server
 MODULE = Path(__file__).resolve().parents[1]
 LIBRARY = [f'-I{SERVER / "include"}', f'-L{SERVER / "lib"}', f'-Wl,-rpath,{SERVER / "lib"}', '-lmysqlclient']
 SAME = ['client', 'options', 'trace', 'statements', 'queries', 'plugins', 'files', 'config']
+# One program at a time on the server, as in run.py.
+TURN = Lock()
 EXPECTED = MODULE / 'tests/reference.txt'
 REFUSED = 'connect: 1045 28000 "Access denied for user \'locked\'@\'localhost\' (using password: YES)"'
 
@@ -33,7 +36,8 @@ def compare(work, name, settings):
     native(source, work / name)
     reference(source, work / (name + '.library'))
     env = dict(os.environ, **settings)
-    texts = [output(name, [work / program], env) for program in (name + '.library', name)]
+    with TURN:
+        texts = [output(name, [work / program], env) for program in (name + '.library', name)]
     # For an invalid date the library leaves what its memory held before.
     texts[0] = [re.sub(r'^( +\d+) .* type -2 cut$', r'\1 leftover bytes', line) for line in texts[0]]
     # Depending on the moment, it writes to a socket that the server closed, and does not read why.

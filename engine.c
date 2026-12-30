@@ -2353,7 +2353,10 @@ static ZxValue engine_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
   return zx_void();
 }
 
+/* The provider of the client in client/, which will replace this one. */
+void zx_mysql_host_register(ZxRuntime *r, void *platform);
+
 void zx_mysql_register(ZxRuntime *r, void *platform) {
-  (void)platform;
+  zx_mysql_host_register(r, platform);
   zx_register_native(r, "mysql.engine", engine_native);
 }

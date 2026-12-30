@@ -5,10 +5,10 @@
   "license": "BSD-3-Clause",
   "description": "MySQL C client: connections, queries, prepared statements, results, plugins and binary log through libmysqlclient, and handles, options, results and string encoding without it.",
   "entries": {"mysql": {"source": "mysql.c", "kind": "library"}},
-  "dependencies": {"ziran/bytes": "e595aefbad501c9e89b75a71a11a1c70a6c44ef6", "ziran/text": "e5c77a173a5a6c02bd9ef217f4b972cad3242f13"},
+  "dependencies": {"ziran/bytes": "e595aefbad501c9e89b75a71a11a1c70a6c44ef6", "ziran/crypto": "a5d652406b4d6e829d4b04a9f6bab1c1027b9add", "ziran/text": "e5c77a173a5a6c02bd9ef217f4b972cad3242f13", "ziran/zip": "fcbb051ec5e87b0a23eef168fef1813aa9b5f6dc"},
   "hosts": {
     "native": "native.json",
-    "include": ["mysql.h", "engine.h", "engine_ops.h", "engine.c", "bridge.h", "mysql_strings.h", "mysql_results.h", "mysql_charset.h", "mysql/client_plugin.h", "my_getopt.h", "my_default.h"]
+    "include": ["mysql.h", "engine.h", "engine_ops.h", "engine.c", "host.c", "host.h", "bridge.h", "mysql_strings.h", "mysql_results.h", "mysql_charset.h", "mysql/client_plugin.h", "my_getopt.h", "my_default.h"]
   },
   "assets": ["LICENSE"]
 }

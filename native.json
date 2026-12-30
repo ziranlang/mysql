@@ -1,7 +1,7 @@
 {
   "register": "zx_mysql_register",
   "native": {
-    "sources": ["engine.c"],
-    "packages": ["mysqlclient"]
+    "sources": ["engine.c", "host.c"],
+    "packages": ["mysqlclient", "openssl"]
   }
 }

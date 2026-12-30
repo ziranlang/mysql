@@ -304,6 +304,56 @@ static void errors(MYSQL *m) {
   CHECK(!mysql_stmt_close(stmt));
 }
 
+/* Whether the connection takes a query after a statement went away. */
+static void show_free(const char *label, MYSQL *m) {
+  if (mysql_query(m, "SELECT 'next'")) {
+    printf("%s: %u, more %d\n", label, mysql_errno(m), mysql_more_results(m));
+    return;
+  }
+  mysql_free_result(mysql_store_result(m));
+  printf("%s: free, error %u\n", label, mysql_errno(m));
+}
+
+/* Close a statement whose results the program did not read. */
+static void pending(void) {
+  static const char *const labels[] = {"unread",        "one row read", "stored",
+                                       "second result", "error later",  "other query"};
+  for (int i = 0; i < 6; i++) {
+    MYSQL *m = test_connection(CLIENT_MULTI_STATEMENTS);
+    MYSQL_STMT *stmt = mysql_stmt_init(m);
+    const char *sql = i == 4   ? "CALL failing()"
+                      : i == 5 ? "SELECT 1"
+                               : "CALL several()";
+    mysql_query(m, "DROP PROCEDURE IF EXISTS several");
+    mysql_query(m, "DROP PROCEDURE IF EXISTS failing");
+    CHECK(!mysql_query(m, "CREATE PROCEDURE several() BEGIN SELECT 1 UNION SELECT 2; "
+                          "SELECT 3; SELECT 4; END"));
+    CHECK(!mysql_query(m, "CREATE PROCEDURE failing() BEGIN SELECT 1; "
+                          "SIGNAL SQLSTATE '45000'; END"));
+    CHECK(!mysql_stmt_prepare(stmt, sql, (unsigned long)strlen(sql)));
+    CHECK(!mysql_stmt_execute(stmt));
+    if (i == 1) {
+      CHECK(!mysql_stmt_fetch(stmt));
+    } else if (i == 2 || i == 5) {
+      CHECK(!mysql_stmt_store_result(stmt));
+    } else if (i == 3) {
+      CHECK(!mysql_stmt_free_result(stmt) && !mysql_stmt_next_result(stmt));
+    }
+    if (i == 5) {
+      /* These results are not the ones of the statement. */
+      CHECK(!mysql_query(m, "SELECT 5; SELECT 6"));
+      mysql_free_result(mysql_store_result(m));
+    }
+    printf("close %d\n", mysql_stmt_close(stmt));
+    if (i == 5) {
+      CHECK(!mysql_next_result(m));
+      show_result(mysql_store_result(m), false);
+    }
+    show_free(labels[i], m);
+    mysql_close(m);
+  }
+}
+
 int main(void) {
   MYSQL *m = test_connection(0);
   values(m);
@@ -314,6 +364,7 @@ int main(void) {
     names(m);
   }
   errors(m);
+  pending();
   printf("done\n");
   return 0;
 }

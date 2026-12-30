@@ -336,6 +336,7 @@ static inline ZmBuffer *zm_compose(MYSQL *m) {
 static inline ZmBuffer *zm_command(MYSQL *m, int command) {
   ZmLink *l = &m->link;
   l->sequence = l->frame = 0;
+  m->executed = NULL;
   ZmBuffer *b = zm_compose(m);
   zm_put_int(b, (uint64_t)command, 1);
   return b;

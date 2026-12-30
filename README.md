@@ -73,6 +73,7 @@ Both kinds work and can be mixed with blocking calls on other connections. The f
 - `mysql_options` refuses unknown options, `MARIADB_OPT_CONNECTION_READ_ONLY`, `MARIADB_OPT_SKIP_READ_RESPONSE` and FIPS mode with error 2054.
 - The whole client is in headers. Registered plugins, the server key of `mysql_reset_server_public_key` and `mysql_set_local_infile_default` therefore belong to the C file that sets them, so call them in the file that connects.
 - An account with `sha256_password` also needs one of the options for the key of the server, because a false server could otherwise get the password.
+- `mysql_stmt_close` cancels every result of the statement that the program did not read, also after it stored the first one.
 - Listing processes, `mysql_kill`, `mysql_refresh` and `mysql_shutdown` send SQL statements.
 - A read timeout applies to each wait for the server, and options stay after a failed connection.
 - Option files that a program names must exist and be well formed, or connecting fails with error 2000. A size such as `2M` counts in mebibytes.

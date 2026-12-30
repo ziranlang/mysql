@@ -1,5 +1,12 @@
 # What this client prints differently from MySQL's own library, on purpose. The README has
 # the reasons under "Differences from other clients". tests/reference.py reads this file.
+== prepared
+-close 1
+-stored: 2014, more 1
++close 0
++stored: free, error 0
+-close 1
++close 0
 == connection
 -sha256_password in mode 1, asked for the key 0
 -SELECT CURRENT_USER()

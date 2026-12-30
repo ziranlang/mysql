@@ -156,7 +156,9 @@ struct st_mysql {
   uint64_t columns, got;
   bool metadata;
   MYSQL_RES *result, *loading;
-  MYSQL_STMT *statements, *reading;
+  /* READING gets the rows that come now, and all results of the last command are for
+   * EXECUTED. */
+  MYSQL_STMT *statements, *reading, *executed;
   ZmChange *changes, *change;
   struct ZmAttributes *attributes;
   struct ZmFile *file;

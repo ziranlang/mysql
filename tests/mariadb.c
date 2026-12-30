@@ -148,6 +148,113 @@ static void nonblocking(void) {
   CHECK(!mysql_close_start(m));
 }
 
+/* Finish a call that cannot end at once, and check that it had to wait. */
+#define WAITED(m, first, next)                                                         \
+  do {                                                                                 \
+    int before = waits;                                                                \
+    FINISH(m, first, next);                                                            \
+    CHECK(waits > before);                                                             \
+  } while (0)
+
+/* Rows that the server sends one at a time, because each fills its buffer. */
+#define SLOWLY "SELECT seq, SLEEP(0.2), REPEAT('x', 40000) FROM seq_1_to_4"
+
+static void slow_results(MYSQL *m) {
+  MYSQL_RES *res = NULL;
+  MYSQL_ROW row = NULL;
+  bool failed = true;
+  int status = -1;
+  run(m, SLOWLY);
+  WAITED(m, mysql_store_result_start(&res, m), mysql_store_result_cont(&res, m, ready));
+  printf("slow rows %lu\n", (unsigned long)mysql_num_rows(res));
+  mysql_free_result(res);
+
+  run(m, SLOWLY);
+  res = mysql_use_result(m);
+  CHECK(mysql_fetch_row(res));
+  WAITED(m, mysql_fetch_row_start(&row, res), mysql_fetch_row_cont(&row, res, ready));
+  printf("row %s with %lu bytes\n", row[0], mysql_fetch_lengths(res)[2]);
+  WAITED(m, mysql_free_result_start(res), mysql_free_result_cont(res, ready));
+
+  run(m, "SELECT 1; SELECT SLEEP(0.4)");
+  mysql_free_result(mysql_store_result(m));
+  WAITED(m, mysql_next_result_start(&status, m),
+         mysql_next_result_cont(&status, m, ready));
+  CHECK(!status);
+  mysql_free_result(mysql_store_result(m));
+
+  /* Much more than the socket takes at once. */
+  enum { LARGE = 20000000 };
+
+  char *sql = malloc(LARGE + 32);
+  CHECK(sql);
+  int used = sprintf(sql, "SELECT SLEEP(0.4), LENGTH('");
+  memset(sql + used, 'y', LARGE);
+  strcpy(sql + used + LARGE, "')");
+  WAITED(m, mysql_send_query_start(&status, m, sql, strlen(sql)),
+         mysql_send_query_cont(&status, m, ready));
+  CHECK(!status);
+  WAITED(m, mysql_read_query_result_start(&failed, m),
+         mysql_read_query_result_cont(&failed, m, ready));
+  CHECK(!failed);
+  show_result(mysql_store_result(m), false);
+
+  MYSQL_STMT *stmt = mysql_stmt_init(m);
+  const char size[] = "SELECT LENGTH(?)";
+  MYSQL_BIND in = {.buffer_type = MYSQL_TYPE_BLOB},
+             out = {.buffer_type = MYSQL_TYPE_LONG};
+  int length = 0;
+  out.buffer = &length;
+  CHECK(!mysql_stmt_prepare(stmt, size, sizeof size - 1));
+  CHECK(!mysql_stmt_bind_param(stmt, &in));
+  WAITED(m, mysql_stmt_send_long_data_start(&failed, stmt, 0, sql, LARGE),
+         mysql_stmt_send_long_data_cont(&failed, stmt, ready));
+  CHECK(!failed && !mysql_stmt_execute(stmt) && !mysql_stmt_bind_result(stmt, &out));
+  CHECK(!mysql_stmt_fetch(stmt));
+  printf("long data of %d bytes\n", length);
+  mysql_stmt_close(stmt);
+  free(sql);
+}
+
+static MYSQL_STMT *slow_statement(MYSQL *m, const char *sql) {
+  MYSQL_STMT *stmt = mysql_stmt_init(m);
+  CHECK(!mysql_stmt_prepare(stmt, sql, (unsigned long)strlen(sql)));
+  CHECK(!mysql_stmt_execute(stmt));
+  return stmt;
+}
+
+static void slow_statements(MYSQL *m) {
+  bool failed = true;
+  int status = -1;
+  MYSQL_STMT *stmt = slow_statement(m, SLOWLY);
+  WAITED(m, mysql_stmt_store_result_start(&status, stmt),
+         mysql_stmt_store_result_cont(&status, stmt, ready));
+  printf("slow rows %lu\n", (unsigned long)mysql_stmt_num_rows(stmt));
+  mysql_stmt_close(stmt);
+
+  stmt = slow_statement(m, SLOWLY);
+  CHECK(mysql_stmt_fetch(stmt) != 1);
+  WAITED(m, mysql_stmt_fetch_start(&status, stmt),
+         mysql_stmt_fetch_cont(&status, stmt, ready));
+  CHECK(status != 1 && status != MYSQL_NO_DATA);
+  WAITED(m, mysql_stmt_free_result_start(&failed, stmt),
+         mysql_stmt_free_result_cont(&failed, stmt, ready));
+  CHECK(!failed && !mysql_stmt_execute(stmt));
+  WAITED(m, mysql_stmt_close_start(&failed, stmt),
+         mysql_stmt_close_cont(&failed, stmt, ready));
+  CHECK(!failed);
+
+  CHECK(!mysql_query(m, "CREATE OR REPLACE PROCEDURE slow() BEGIN SELECT 1; "
+                        "SELECT SLEEP(0.4); END"));
+  stmt = slow_statement(m, "CALL slow()");
+  mysql_stmt_free_result(stmt);
+  WAITED(m, mysql_stmt_next_result_start(&status, stmt),
+         mysql_stmt_next_result_cont(&status, stmt, ready));
+  printf("next result %d with %u columns\n", status, mysql_stmt_field_count(stmt));
+  mysql_stmt_close(stmt);
+  show_query(m, "SELECT 'still in step'");
+}
+
 /* The pairs for commands about the server. */
 static void commands(void) {
   MYSQL *m = test_connection(0), *other = test_connection(0);
@@ -457,6 +564,10 @@ static void replica(void) {
   MARIADB_RPL_EVENT *e = NULL, *next;
   while ((next = mariadb_rpl_fetch(rpl, e))) {
     e = next;
+    if (e->event_type == BINLOG_CHECKPOINT_EVENT) {
+      /* The server writes it at any time. */
+      continue;
+    }
     printf("event %d", e->event_type);
     switch (e->event_type) {
     case ROTATE_EVENT:
@@ -511,6 +622,13 @@ int main(void) {
   mysql_close(m);
   connecting();
   nonblocking();
+  m = test_connection(CLIENT_MULTI_STATEMENTS);
+  slow_results(m);
+  mysql_close(m);
+  /* The server keeps a large buffer after a large query, and then sends rows late. */
+  m = test_connection(0);
+  slow_statements(m);
+  mysql_close(m);
   commands();
   replica();
   mysql_library_end();

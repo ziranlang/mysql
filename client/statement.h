@@ -103,6 +103,9 @@ static inline void zm_stmt_leave(MYSQL_STMT *stmt) {
       break;
     }
   }
+  if (stmt->client && stmt->client->executed == stmt) {
+    stmt->client->executed = NULL;
+  }
   stmt->client = NULL;
 }
 
@@ -571,6 +574,7 @@ static inline ZmStatus zm_stmt_result(MYSQL_STMT *stmt) {
   ZmLink *l = &m->link;
   bool rows;
   ZM_BEGIN(l->at_cursor);
+  m->executed = stmt;
   stmt->affected_rows = m->affected_rows;
   stmt->insert_id = m->insert_id;
   stmt->executed = true;
@@ -1143,6 +1147,17 @@ static inline ZmStatus zm_stmt_say_close(MYSQL_STMT *stmt) {
   MYSQL *m = stmt->client;
   ZmLink *l = &m->link;
   ZM_BEGIN(l->at_stmt);
+  ZM_PLACE(l->at_stmt);
+  if (m->executed == stmt && l->open) {
+    /* An error in a result that nobody reads does not matter. */
+    if (zm_skip_results(m) == NET_ASYNC_NOT_READY) {
+      return NET_ASYNC_NOT_READY;
+    }
+    if (!l->open) {
+      ZM_LEAVE(l->at_stmt, NET_ASYNC_ERROR);
+    }
+    zm_clear(m);
+  }
   ZM_STEP(l->at_stmt, zm_stmt_drain(stmt));
   if (stmt->prepared && l->open) {
     zm_stmt_compose(stmt, 0x19);

@@ -93,8 +93,9 @@ static inline int mysql_get_optionv(MYSQL *m, enum mysql_option option, void *ar
 /* ---- the connection ---- */
 
 /* Connect with a text like "host=example.org;user=reader;ssl_enforce=1". */
-#define mariadb_connect(m, text)                                                       \
-  mysql_real_connect((m), (text), NULL, NULL, NULL, 0, NULL, 0)
+static inline MYSQL *mariadb_connect(MYSQL *m, const char *text) {
+  return mysql_real_connect(m, text, NULL, NULL, NULL, 0, NULL, 0);
+}
 
 static inline bool mariadb_connection(MYSQL *m) {
   return m->mariadb;

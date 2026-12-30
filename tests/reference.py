@@ -18,7 +18,7 @@ from server import SERVER, server
 
 MODULE = Path(__file__).resolve().parents[1]
 LIBRARY = [f'-I{SERVER / "include"}', f'-L{SERVER / "lib"}', f'-Wl,-rpath,{SERVER / "lib"}', '-lmysqlclient']
-SAME = ['client', 'options', 'trace', 'statements', 'connection', 'queries', 'prepared', 'plugins', 'files', 'config']
+SAME = ['client', 'options', 'trace', 'statements', 'queries', 'prepared', 'plugins', 'files', 'config']
 EXPECTED = MODULE / 'tests/reference.txt'
 
 

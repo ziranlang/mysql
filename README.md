@@ -31,7 +31,7 @@ int main(void) {
 
 `localhost` or a NULL host uses the Unix socket, any other host uses TCP. A program can also give several hosts, such as `"one:3307,two"`, a DNS service name to `mysql_real_connect_dns_srv`, or one text to `mariadb_connect`, such as `"host=db;user=shop;password=secret"`. A value in that text cannot contain a semicolon.
 
-Sockets, TLS and files belong to the computer, so they go through the small host file `host.c`, which uses OpenSSL. It is written for Linux and has been tested there. There is no such file for Windows and browsers yet, so programs cannot connect on them.
+Sockets, TLS and files belong to the computer, so they go through the small host file `host.c`, which uses OpenSSL. It is written for Linux and has been tested there. There is no such file for Android, Windows and browsers yet, so programs cannot connect on them.
 
 ## Security
 
@@ -40,8 +40,9 @@ Sockets, TLS and files belong to the computer, so they go through the small host
 | TLS | Used when the server offers it. Set `MYSQL_OPT_SSL_MODE` to `SSL_MODE_REQUIRED`, `SSL_MODE_VERIFY_CA` or `SSL_MODE_VERIFY_IDENTITY` to insist on it and on a certificate |
 | `MYSQL_OPT_SSL_VERIFY_SERVER_CERT` | Checks the certificate and the name. A MariaDB 11.4 server without a trusted certificate can prove with the password that it is the right one |
 | Fingerprints | `MARIADB_OPT_TLS_PEER_FP` has the one of the certificate, `MARIADB_OPT_TLS_PEER_FP_LIST` names a file with them |
+| Passwords without TLS | `caching_sha2_password` and `sha256_password` then need the key of the server. Give it with `MYSQL_SERVER_PUBLIC_KEY`, or let the client ask for it with `MYSQL_OPT_GET_SERVER_PUBLIC_KEY` |
 | Passwords as clear text | Refused, unless `MYSQL_ENABLE_CLEARTEXT_PLUGIN` is on |
-| `LOAD DATA LOCAL` | Off. `MYSQL_OPT_LOCAL_INFILE` allows every file, `MYSQL_OPT_LOAD_DATA_LOCAL_DIR` one folder |
+| `LOAD DATA LOCAL` | Off. `MYSQL_OPT_LOCAL_INFILE` lets the server ask for any file, `MYSQL_OPT_LOAD_DATA_LOCAL_DIR` for the files of one folder |
 
 The client signs in with `mysql_native_password`, `caching_sha2_password`, `sha256_password`, `client_ed25519`, `parsec`, `dialog` and `mysql_clear_password`. An account with the `auth_socket` or `unix_socket` plugin of a server needs none of them, because the server knows who opened the socket. `MARIADB_OPT_RESTRICTED_AUTH` limits this list, and `mysql_client_register_plugin` adds a plugin that the program contains.
 
@@ -51,7 +52,7 @@ The client checks every length that a server sends. `python3 -B tests/fuzz.py` c
 
 ## Nonblocking calls
 
-Both kinds work and can be mixed with blocking calls on other connections. The functions that end in `_nonblocking` return `NET_ASYNC_NOT_READY` until they are done. Those with `_start` and `_cont` return the events to wait for. On ZX, `poll` does not know the socket of a connection, so wait with `zx_mysql_wait(client, events, milliseconds)`. A plugin of the program blocks while it signs in.
+Both kinds work and can be mixed with blocking calls on other connections. The functions that end in `_nonblocking` return `NET_ASYNC_NOT_READY` until they are done. Those with `_start` and `_cont` return the events to wait for. On ZX, `poll` does not know the socket of a connection, so wait with `zx_mysql_wait(client, events)`, which also ends at the read timeout. A plugin of the program blocks while it signs in.
 
 ## Results of the program
 
@@ -70,7 +71,8 @@ Both kinds work and can be mixed with blocking calls on other connections. The f
 - ZX has no address for a function that a `void *` could hold. Use `zx_mysql_callbacks(client, progress, tell, data)` in place of `MYSQL_PROGRESS_CALLBACK` and `MARIADB_OPT_STATUS_CALLBACK`, which fail with error 2054.
 - `mysql_load_plugin` loads no native files. `MYSQL_PLUGIN_DIR` is stored, but not used.
 - `mysql_options` refuses unknown options, `MARIADB_OPT_CONNECTION_READ_ONLY`, `MARIADB_OPT_SKIP_READ_RESPONSE` and FIPS mode with error 2054.
-- The end of a program does not end what a header keeps: registered plugins, the server key and `mysql_set_local_infile_default` belong to one C file, because the whole client is in headers.
+- The whole client is in headers. Registered plugins, the server key of `mysql_reset_server_public_key` and `mysql_set_local_infile_default` therefore belong to the C file that sets them, so call them in the file that connects.
+- An account with `sha256_password` also needs one of the options for the key of the server, because a false server could otherwise get the password.
 - Listing processes, `mysql_kill`, `mysql_refresh` and `mysql_shutdown` send SQL statements.
 - A read timeout applies to each wait for the server, and options stay after a failed connection.
 - Option files that a program names must exist and be well formed, or connecting fails with error 2000. A size such as `2M` counts in mebibytes.

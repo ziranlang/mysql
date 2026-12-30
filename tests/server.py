@@ -1,9 +1,9 @@
 """Private MySQL 8.4.4 servers in a temporary folder, for the tests of this module.
 
 The first server listens on a socket in that folder and on one local port, writes a
-binary log and has three accounts: tester without a password, locked with one, and the
-account of this computer, which its own client plugin signs in. The second one starts
-again whenever a program shuts it down.
+binary log and has four accounts: tester without a password, locked and hashed with
+one, and the account of this computer, which the server knows from its socket. The
+second one starts again whenever a program shuts it down.
 """
 from contextlib import contextmanager
 import ctypes
@@ -30,10 +30,13 @@ CREATE TABLE test.listed (id INT NOT NULL DEFAULT 7, text VARCHAR(9) CHARACTER S
 CREATE USER tester@localhost IDENTIFIED BY '';
 CREATE USER locked@localhost IDENTIFIED BY 'correct horse';
 CREATE USER locked@'127.0.0.1' IDENTIFIED BY 'correct horse';
+CREATE USER hashed@'127.0.0.1' IDENTIFIED WITH sha256_password BY 'correct horse';
+CREATE USER certified@'127.0.0.1' IDENTIFIED BY 'correct horse' REQUIRE X509;
 CREATE USER '{account}'@localhost IDENTIFIED WITH auth_socket;
 CREATE DEFINER = tester@localhost PROCEDURE test.pair(IN a INT, INOUT b INT) SELECT a UNION SELECT a * b;
 GRANT ALL ON *.* TO tester@localhost WITH GRANT OPTION;
-GRANT ALL ON test.* TO locked@localhost, locked@'127.0.0.1', '{account}'@localhost;
+GRANT ALL ON test.* TO locked@localhost, locked@'127.0.0.1', hashed@'127.0.0.1', certified@'127.0.0.1',
+  '{account}'@localhost;
 INSTALL COMPONENT 'file://component_query_attributes';
 RESET BINARY LOGS AND GTIDS;
 '''
@@ -73,6 +76,43 @@ database = test
 user=locked
 password="it's \\\\ \\"
 '''
+
+
+CERTIFICATES = '''[ca]
+default_ca = own
+[own]
+database = {folder}/revoked.txt
+default_md = sha256
+default_crl_days = 30
+'''
+
+
+def certificates(folder, keys):
+    """Make lists of revoked certificates, and a key with a passphrase, from the keys of the server."""
+    def openssl(*command):
+        done = subprocess.run(['openssl', *command], capture_output=True, text=True, timeout=60)
+        if done.returncode:
+            raise RuntimeError(done.stderr[-2000:])
+        return done.stdout.strip()
+
+    settings, index = folder / 'ca.cnf', folder / 'revoked.txt'
+    settings.write_text(CERTIFICATES.format(folder=folder))
+    openssl('pkey', '-aes256', '-passout', 'pass:open sesame', '-in', keys / 'client-key.pem', '-out',
+            folder / 'secret-key.pem')
+    serial = openssl('x509', '-serial', '-noout', '-in', keys / 'server-cert.pem').partition('=')[2]
+    revoke = ['ca', '-gencrl', '-config', settings, '-cert', keys / 'ca.pem', '-keyfile', keys / 'ca-key.pem', '-out']
+    index.write_text('')
+    openssl(*revoke, folder / 'none.pem')
+    index.write_text(f'R\t350101000000Z\t260101000000Z\t{serial}\tunknown\t/CN=server\n')
+    openssl(*revoke, folder / 'revoked.pem')
+
+
+def local_files(folder):
+    """Write a folder whose files a program may send, with a link that leaves it."""
+    (folder / 'rows.txt').write_text('1\tone\n2\ttwo\n3\tthree\n')
+    (folder / 'local').mkdir()
+    (folder / 'local/rows.txt').write_text('4\tfour\n')
+    (folder / 'local/link.txt').symlink_to(folder / 'rows.txt')
 
 
 def option_files(folder, connection):
@@ -163,7 +203,7 @@ def server():
         try:
             (folder / 'setup.sql').write_text(SETUP.format(account=getpass.getuser()))
             (folder / 'options.cnf').write_text(OPTIONS)
-            (folder / 'rows.txt').write_text('1\tone\n2\ttwo\n3\tthree\n')
+            local_files(folder)
             processes['setup'] = start('main', initialize_insecure='ON', skip_log_bin='ON')
             if processes['setup'].wait(90):
                 raise RuntimeError('mysqld did not initialize: ' + problems('main'))
@@ -179,6 +219,7 @@ def server():
             ready('spare')
             known = fingerprint(port)
             option_files(folder, folder / 'main/s')
+            certificates(folder, folder / 'main')
             (folder / 'fingerprints.txt').write_text(f'{0:064x}\n{known}\n')
             yield dict(MYSQL_TEST=str(folder / 'main/s'), MYSQL_TEST_SPARE=str(folder / 'spare/s'),
                        MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known, MYSQL_TEST_KEYS=str(folder / 'main'),

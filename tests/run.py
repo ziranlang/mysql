@@ -23,10 +23,10 @@ LIBRARIES = ['-lssl', '-lcrypto', '-lz', '-lzstd', '-lm']
 CHECKS = ['-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefined']
 PROGRAMS = {
     'offline': ['client', 'options', 'trace', 'statements', 'results', 'step'],
-    'MySQL': ['connection', 'queries', 'prepared', 'plugins', 'files', 'convert', 'transport', 'mishaps', 'config',
-              'escape', 'service'],
-    'MariaDB': ['queries', 'prepared', 'plugins', 'files', 'convert', 'transport', 'mishaps', 'config', 'escape',
-                'mariadb', 'signin', 'service'],
+    'MySQL': ['connection', 'queries', 'prepared', 'plugins', 'files', 'convert', 'transport', 'mishaps', 'choices',
+              'config', 'escape', 'service'],
+    'MariaDB': ['queries', 'prepared', 'plugins', 'files', 'convert', 'transport', 'mishaps', 'choices',
+                'config', 'escape', 'mariadb', 'signin', 'service'],
 }
 SERVERS = {'offline': lambda: nullcontext({}), 'MySQL': mysql.server, 'MariaDB': mariadb.server}
 

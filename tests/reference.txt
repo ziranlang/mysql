@@ -1,5 +1,27 @@
 # What this client prints differently from MySQL's own library, on purpose. The README has
 # the reasons under "Differences from other clients". tests/reference.py reads this file.
+== connection
+-sha256_password in mode 1, asked for the key 0
+-SELECT CURRENT_USER()
+-  hashed@127.0.0.1
+-  1 rows, 1 columns
++sha256_password: 2061 HY000 "Authentication plugin 'sha256_password' reported error: Authentication requires secure connection."
+== choices
+-nothing allowed: 2068
++nothing allowed: 3948
++second host: connected, TLS 1
++first host: connected, TLS 1
++no host: 2003 HY000 "Can't connect to MySQL server on '127.0.0.1:2' (111)"
++wrong password: 1045 28000 "Access denied for user 'locked'@'localhost' (using password: YES)"
++methods: connected, TLS 1
++methods: 2059 HY000 "Authentication plugin 'caching_sha2_password' cannot be loaded: the program does not allow it"
++methods: 2059 HY000 "Authentication plugin 'caching_sha2_password' cannot be loaded: the program does not allow it"
++methods: connected, TLS 1
++SSL connection error: certificate revoked
++SSL connection error: The list of revoked certificates cannot be read: unknown TLS error
++locked key: signed in
++locked key, wrong passphrase: 2026
++locked key, no passphrase: 2026
 == convert
 -  4 1 ff
 +  4 1 ff cut

@@ -16,7 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from server import fingerprint, free_port, option_files, silent
+from server import fingerprint, free_port, local_files, option_files, silent
 
 MODULE = Path(__file__).resolve().parents[1]
 SERVER = MODULE / 'build/mariadb'
@@ -65,7 +65,7 @@ def server(*options):
             if made.returncode:
                 raise RuntimeError('MariaDB did not make its tables: ' + made.stderr[-2000:])
             (folder / 'setup.sql').write_text(SETUP.format(account=getpass.getuser()))
-            (folder / 'rows.txt').write_text('1\tone\n2\ttwo\n3\tthree\n')
+            local_files(folder)
             port = free_port()
             settings = dict(basedir=SERVER, datadir=data, plugin_dir=SERVER / 'lib/plugin', log_error=log,
                             socket=folder / 's', pid_file=folder / 'pid', secure_file_priv=folder,

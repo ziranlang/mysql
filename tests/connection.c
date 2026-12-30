@@ -150,6 +150,21 @@ static void keys(void) {
 }
 
 /* Connect and work without blocking. */
+/* An account whose password always goes to the server, encrypted in some way. */
+static void sha256(const char *password, unsigned int mode, bool ask) {
+  MYSQL *m = mysql_init(NULL);
+  mysql_reset_server_public_key();
+  set(m, MYSQL_OPT_SSL_MODE, &mode);
+  set(m, MYSQL_OPT_GET_SERVER_PUBLIC_KEY, &ask);
+  if (mysql_real_connect(m, "127.0.0.1", "hashed", password, "test", port, NULL, 0)) {
+    printf("sha256_password in mode %u, asked for the key %d\n", mode, ask);
+    show_query(m, "SELECT CURRENT_USER()");
+  } else {
+    show_error("sha256_password", m);
+  }
+  mysql_close(m);
+}
+
 static void waiting(void) {
   MYSQL *m = mysql_init(NULL);
   char user[] = "tester";
@@ -259,6 +274,12 @@ int main(void) {
   failures();
   tls();
   keys();
+  sha256("correct horse", SSL_MODE_REQUIRED, false);
+  sha256("correct horse", SSL_MODE_DISABLED, true);
+  sha256("correct horse", SSL_MODE_DISABLED, false);
+  sha256("wrong", SSL_MODE_REQUIRED, false);
+  sha256("wrong", SSL_MODE_DISABLED, true);
+  sha256("", SSL_MODE_DISABLED, false);
   waiting();
   ending();
   stopping();

@@ -15,7 +15,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from server import fingerprint, free_port
+from server import fingerprint, free_port, option_files
 
 MODULE = Path(__file__).resolve().parents[1]
 SERVER = Path(os.environ.get('MARIADB_SERVER') or MODULE / 'build/mariadb')
@@ -56,8 +56,9 @@ def server(*options):
         data, log = folder / 'data', folder / 'server.err'
         try:
             made = subprocess.run(
-                ['sh', SERVER / 'scripts/mariadb-install-db', '--no-defaults', f'--basedir={SERVER}', f'--datadir={data}',
-                 '--auth-root-authentication-method=normal', '--skip-test-db', '--skip-name-resolve'],
+                ['sh', SERVER / 'scripts/mariadb-install-db', '--no-defaults', f'--basedir={SERVER}',
+                 f'--datadir={data}', '--auth-root-authentication-method=normal', '--skip-test-db',
+                 '--skip-name-resolve'],
                 env=own, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             if made.returncode:
                 raise RuntimeError('MariaDB did not make its tables: ' + made.stderr[-2000:])
@@ -65,13 +66,14 @@ def server(*options):
             (folder / 'rows.txt').write_text('1\tone\n2\ttwo\n3\tthree\n')
             port = free_port()
             settings = dict(basedir=SERVER, datadir=data, plugin_dir=SERVER / 'lib/plugin', log_error=log,
-                            socket=folder / 's', pid_file=folder / 'pid', secure_file_priv=folder, bind_address='127.0.0.1',
-                            port=port, log_bin='log', server_id=1, local_infile='ON', init_file=folder / 'setup.sql',
-                            innodb_buffer_pool_size='32M', innodb_flush_log_at_trx_commit=0, default_time_zone='+00:00',
-                            lc_messages_dir=SERVER / 'share', plugin_load_add=PLUGINS, plugin_maturity='unknown', proxy_protocol_networks='127.0.0.1',
-                            max_allowed_packet='64M')
-            command = [SERVER / 'bin/mariadbd', '--no-defaults', *(f'--{key}={value}' for key, value in settings.items()),
-                       *options]
+                            socket=folder / 's', pid_file=folder / 'pid', secure_file_priv=folder,
+                            bind_address='127.0.0.1', port=port, proxy_protocol_networks='127.0.0.1', log_bin='log',
+                            server_id=1, local_infile='ON', init_file=folder / 'setup.sql', max_allowed_packet='64M',
+                            innodb_buffer_pool_size='32M', innodb_flush_log_at_trx_commit=0,
+                            default_time_zone='+00:00', lc_messages_dir=SERVER / 'share', plugin_load_add=PLUGINS,
+                            plugin_maturity='unknown')
+            command = [SERVER / 'bin/mariadbd', '--no-defaults',
+                       *(f'--{key}={value}' for key, value in settings.items()), *options]
             process = subprocess.Popen(command, env=own, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, preexec_fn=end_with(os.getpid()))
             for _ in range(1500):
@@ -87,10 +89,10 @@ def server(*options):
             if process.poll() is not None or not (folder / 's').exists():
                 raise RuntimeError('MariaDB did not start: ' + log.read_text(errors='replace')[-3000:])
             known = fingerprint(port)
+            option_files(folder, folder / 's')
             (folder / 'fingerprints.txt').write_text(f'{0:064x}\n{known}\n')
             yield dict(MYSQL_TEST=str(folder / 's'), MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known,
-                       MYSQL_TEST_FILES=str(folder),
-                       MYSQL_TEST_LOG=str(log), HOME=str(folder))
+                       MYSQL_TEST_FILES=str(folder), MYSQL_TEST_LOG=str(log), HOME=str(folder))
         finally:
             if process:
                 process.kill()

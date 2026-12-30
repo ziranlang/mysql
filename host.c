@@ -75,43 +75,127 @@ static void host_drop(int64_t address, int kind) {
   }
 }
 #else
-#define BRIDGE_LIBRARY "mysql"
-#include "bridge.h"
+#include "zx/memory.h"
+#include "zx/runtime.h"
 
+/* A copy of a text of the program. */
+typedef struct HostText {
+  struct HostText *next;
+  char data[];
+} HostText;
+
+/* What a handle in the memory of the program holds until it ends. */
+typedef struct {
+  int kind;
+  void *data;
+} HostObject;
+
+/* The program that the present operation works for. */
+static _Thread_local ZxRuntime *host_runtime;
+static _Thread_local HostText *host_texts;
+
+static void host_forget_texts(void) {
+  while (host_texts) {
+    HostText *text = host_texts;
+    host_texts = text->next;
+    free(text);
+  }
+}
+
+static _Noreturn void host_throw(const char *text) {
+  ZxValue error = zx_utf8(host_runtime, text);
+  host_forget_texts();
+  zx_throw(host_runtime, error);
+}
+
+/* SIZE bytes of the program's memory. They can move when it gets more memory. */
 static void *host_bytes(int64_t address, uint64_t size) {
-  return engine_bytes(address, size);
+  ZxMemory *m = &host_runtime->memory;
+  if (!address) {
+    return NULL;
+  }
+  if (address < 0 || (uint64_t)address > m->size ||
+      size > m->size - (uint64_t)address) {
+    host_forget_texts();
+    zx_memory_trap(m);
+  }
+  return m->base + address;
 }
 
 /* A copy that lasts until the operation returns. */
 static const char *host_text(int64_t address) {
-  return engine_text(address);
-}
-
-static int64_t host_copy(const void *data, size_t size) {
-  return engine_copy(data, size);
-}
-
-static int64_t object_end(EngineObject *o) {
-  if (o->pointer) {
-    host_end(o->kind, o->pointer);
-    o->pointer = NULL;
+  const char *view = host_bytes(address, 1);
+  if (!view) {
+    return NULL;
   }
-  return 0;
+  size_t space = (size_t)(host_runtime->memory.size - (uint64_t)address);
+  size_t size = strnlen(view, space);
+  /* A text without an end leaves the memory. */
+  host_bytes(address, (uint64_t)size + 1);
+  HostText *copy = malloc(sizeof *copy + size + 1);
+  if (!copy) {
+    host_throw("mysql.host is out of memory");
+  }
+  memcpy(copy->data, view, size + 1);
+  copy->next = host_texts;
+  host_texts = copy;
+  return copy->data;
+}
+
+/* Memory of the program with a copy and a zero byte after it, or 0. */
+static int64_t host_copy(const void *data, size_t size) {
+  uint32_t address = data && size < UINT32_MAX / 2
+                         ? zx_memory_alloc(&host_runtime->memory, (uint32_t)size + 1)
+                         : 0;
+  if (address) {
+    char *to = host_bytes(address, (uint64_t)size + 1);
+    memcpy(to, data, size);
+    to[size] = 0;
+  }
+  return address;
+}
+
+static void object_drop(void *data) {
+  HostObject *o = data;
+  if (o->data) {
+    host_end(o->kind, o->data);
+  }
+  free(o);
+}
+
+static const ZxClass host_class = {"mysql", object_drop, NULL};
+
+static HostObject *object_at(int64_t address, int kind) {
+  HostObject *o = host_bytes(address, 4)
+                      ? zx_userdata_data(zx_memory_load_value(&host_runtime->memory,
+                                                              (uint32_t)address),
+                                         &host_class)
+                      : NULL;
+  return o && o->kind == kind ? o : NULL;
 }
 
 static bool host_keep(int64_t address, int kind, void *data) {
-  object_new(address, kind)->pointer = data;
+  HostObject *o = host_bytes(address, 4) ? malloc(sizeof *o) : NULL;
+  if (!o) {
+    host_end(kind, data);
+    return false;
+  }
+  *o = (HostObject){kind, data};
+  ZxValue handle = zx_userdata(host_runtime, &host_class, o, zx_void());
+  zx_memory_store_value(&host_runtime->memory, (uint32_t)address, handle);
   return true;
 }
 
 static void *host_find(int64_t address, int kind) {
-  return object_pointer(address, kind);
+  HostObject *o = object_at(address, kind);
+  return o ? o->data : NULL;
 }
 
 static void host_drop(int64_t address, int kind) {
-  EngineObject *o = object_at(address, kind);
-  if (o) {
-    object_end(o);
+  HostObject *o = object_at(address, kind);
+  if (o && o->data) {
+    host_end(kind, o->data);
+    o->data = NULL;
   }
 }
 #endif
@@ -962,14 +1046,12 @@ static ZxValue host_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
       !(args[1].number > 0 && args[1].number <= UINT32_MAX)) {
     zx_throw(r, zx_utf8(r, "mysql.host: unknown operation"));
   }
-  uint32_t address = (uint32_t)args[1].number;
-  int64_t at[ZM_SLOTS];
-  EngineFrame f;
-  engine_enter(r, &f);
-  memcpy(at, engine_bytes(address, sizeof at), sizeof at);
+  int64_t address = (int64_t)args[1].number, at[ZM_SLOTS];
+  host_runtime = r;
+  memcpy(at, host_bytes(address, sizeof at), sizeof at);
   operations[(int)args[0].number](at);
-  engine_store(address, at, sizeof at);
-  engine_leave(&f);
+  memcpy(host_bytes(address, sizeof at), at, sizeof at);
+  host_forget_texts();
   return zx_number((double)at[0]);
 }
 

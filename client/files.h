@@ -236,9 +236,11 @@ static inline int zm_option_file(MYSQL *m, const char *path, int depth) {
     line = zm_trim(line);
     if (*line == '[') {
       char *end = strchr(line, ']');
-      if (end) {
-        *end = 0;
+      if (!end) {
+        failed = EINVAL;
+        break;
       }
+      *end = 0;
       active = zm_is_group(m, zm_trim(line + 1));
     } else if (!strncmp(line, "!includedir", 11) && depth < DEEPEST) {
       const char *folder = zm_trim(line + 11);

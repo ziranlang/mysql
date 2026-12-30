@@ -45,6 +45,42 @@ quick
 [other]
 port = 1
 '''
+CONNECTION_OPTIONS = '''# Settings for every program
+[client]
+port=1
+socket = "{socket}"
+user=nobody
+
+[ziran]
+user = 'tester'   # who it is
+database=nowhere
+init-command="SET @first = 'a\\tb # c'"
+default-character-set = latin1
+connect_timeout=7
+max_allowed_packet=2097152
+loose-nothing=5
+!include {folder}/more.cnf
+[another]
+user=wrong
+[ziran]
+compress
+local-infile=0
+'''
+MORE_OPTIONS = '''# Included
+[ziran]
+init_command = SET @second = "two words"
+database = test
+[other]
+user=locked
+password="it's \\\\ \\"
+'''
+
+
+def option_files(folder, connection):
+    """Write the files that config.c reads."""
+    (folder / 'client.cnf').write_text(CONNECTION_OPTIONS.format(socket=connection, folder=folder))
+    (folder / 'more.cnf').write_text(MORE_OPTIONS)
+    (folder / 'broken.cnf').write_text('[client\nuser\n=\n[]\n' + '[ziran]\n' + 'x' * 5000 + '=1\nport=')
 
 
 def free_port():
@@ -128,13 +164,15 @@ def server():
             shutil.copytree(folder / 'main', folder / 'spare', ignore=shutil.ignore_patterns('auto.cnf'))
             port = free_port()
             processes['main'] = start('main', bind_address='127.0.0.1', port=port, log_bin='log', server_id=1,
-                                      gtid_mode='ON', enforce_gtid_consistency='ON', local_infile='ON', max_allowed_packet='64M',
-                                      plugin_load_add='auth_socket.so', init_file=folder / 'setup.sql')
+                                      gtid_mode='ON', enforce_gtid_consistency='ON', local_infile='ON',
+                                      max_allowed_packet='64M', plugin_load_add='auth_socket.so',
+                                      init_file=folder / 'setup.sql')
             processes['spare'] = start('spare', skip_networking='ON', skip_log_bin='ON')
             keeper.start()
             ready('main')
             ready('spare')
             known = fingerprint(port)
+            option_files(folder, folder / 'main/s')
             (folder / 'fingerprints.txt').write_text(f'{0:064x}\n{known}\n')
             yield dict(MYSQL_TEST=str(folder / 'main/s'), MYSQL_TEST_SPARE=str(folder / 'spare/s'),
                        MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known, MYSQL_TEST_KEYS=str(folder / 'main'),

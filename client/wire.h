@@ -16,7 +16,9 @@ typedef struct {
 } ZmReader;
 
 static inline ZmReader zm_reader(const void *data, size_t size) {
-  ZmReader r = {data, (const unsigned char *)data + size, false};
+  static const unsigned char nothing[1];
+  ZmReader r = {data ? data : nothing, NULL, false};
+  r.end = r.at + (data ? size : 0);
   return r;
 }
 
@@ -104,6 +106,11 @@ typedef struct {
   size_t size, room;
   bool failed;
 } ZmBuffer;
+
+/* A place in a buffer, which has no memory before its first content. */
+static inline unsigned char *zm_at(const ZmBuffer *b, size_t offset) {
+  return offset ? b->data + offset : b->data;
+}
 
 /* Space for MORE bytes at the end, which the caller fills and counts. */
 static inline unsigned char *zm_room(ZmBuffer *b, size_t more) {

@@ -167,7 +167,7 @@ static inline ZmStatus zm_more(MYSQL *m) {
   }
   for (;;) {
     size_t have = l->frames.size - l->frames_from;
-    const unsigned char *head = l->frames.data + l->frames_from;
+    const unsigned char *head = zm_at(&l->frames, l->frames_from);
     if (have >= ZM_FRAME && have - ZM_FRAME >= zm_load(head, 3)) {
       size_t size = (size_t)zm_load(head, 3), plain = (size_t)zm_load(head + 4, 3);
       unsigned char *to = zm_room(&l->in, plain ? plain : size);
@@ -211,7 +211,7 @@ static inline ZmStatus zm_receive(MYSQL *m) {
   }
   for (;;) {
     size_t have = l->in.size - l->from;
-    unsigned char *start = l->in.data + l->from;
+    unsigned char *start = zm_at(&l->in, l->from);
     if (have >= l->next + ZM_HEADER) {
       unsigned char *head = start + l->next;
       size_t size = (size_t)zm_load(head, 3);

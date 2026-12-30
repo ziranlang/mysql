@@ -22,8 +22,7 @@ import threading
 import time
 
 MODULE = Path(__file__).resolve().parents[1]
-CLIENT = MODULE / 'build/linux'
-SERVER = MODULE / 'build/server'
+SERVER = MODULE / 'build/mysql'
 PLUGINS = SERVER / 'lib/plugin'
 SETUP = '''CREATE DATABASE test;
 CREATE TABLE test.shared (n INT);
@@ -89,10 +88,17 @@ def free_port():
         return probe.getsockname()[1]
 
 
+@contextmanager
+def silent():
+    """A port that takes connections and never says a word."""
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        yield str(listener.getsockname()[1])
+
+
 def fingerprint(port):
     """The SHA-256 fingerprint of the certificate that the server on this port shows."""
     context = ssl._create_unverified_context()
-    with socket.create_connection(('127.0.0.1', port), 5) as plain:
+    with socket.create_connection(('127.0.0.1', port), 60) as plain:
         plain.recv(4096)
         # The request for TLS: protocol 4.1, TLS and secure connection, UTF-8.
         plain.sendall(struct.pack('<I', 32 | 1 << 24) + struct.pack('<IIB23x', 0x8a00, 1 << 24, 45))
@@ -103,8 +109,8 @@ def fingerprint(port):
 @contextmanager
 def server():
     """Start the servers and yield the environment that the test programs read."""
-    if not (SERVER / 'bin/mysqld').is_file() or not (CLIENT / 'lib/libmysqlclient.so').exists():
-        raise SystemExit('Get libmysqlclient and its test server with python3 -B modules/mysql/build-linux.py --server')
+    if not (SERVER / 'bin/mysqld').is_file():
+        raise SystemExit('Get the test servers with python3 -B modules/mysql/tests/download.py')
     parent = os.getpid()
     ending = threading.Event()
     processes = {}
@@ -151,7 +157,7 @@ def server():
             ending.wait(0.02)
 
     # The path of a socket is short, so do not resolve links in the temporary folder.
-    with TemporaryDirectory(prefix='my-') as tmp:
+    with TemporaryDirectory(prefix='my-') as tmp, silent() as quiet:
         folder = Path(tmp)
         keeper = threading.Thread(target=keep_spare, daemon=True)
         try:
@@ -177,7 +183,7 @@ def server():
             yield dict(MYSQL_TEST=str(folder / 'main/s'), MYSQL_TEST_SPARE=str(folder / 'spare/s'),
                        MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known, MYSQL_TEST_KEYS=str(folder / 'main'),
                        MYSQL_TEST_FILES=str(folder), MYSQL_TEST_ACCOUNT=getpass.getuser(),
-                       LIBMYSQL_PLUGIN_DIR=str(PLUGINS), HOME=str(folder))
+                       MYSQL_TEST_SILENT=quiet, HOME=str(folder))
         finally:
             ending.set()
             if keeper.is_alive():

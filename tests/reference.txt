@@ -1,0 +1,792 @@
+# What this client prints differently from MySQL's own library, on purpose. The README has
+# the reasons under "Differences from other clients". tests/reference.py reads this file.
+== convert
+-  4 1 ff
++  4 1 ff cut
+-  11 1 46 cut
++  11 1 ba cut
+-  6 1 00 cut
++  6 1 ff cut
+-  5 1 00 cut
+-  6 1 00 cut
++  5 1 ff cut
++  6 1 b0 cut
+-  16 1 01
++  16 1 ff
+-  11 1 46 cut
++  11 1 ba cut
+-  6 1 00 cut
++  6 1 ff cut
+-  5 1 00 cut
+-  6 1 00 cut
++  5 1 ff cut
++  6 1 b0 cut
+-  16 1 01
++  16 1 ff cut
+-  5 1 00 cut
++  5 1 fe cut
+-  4 2 ffff
++  4 2 ffff cut
+-  11 2 9446 cut
++  11 2 6bba cut
+-  5 2 0000 cut
+-  6 2 0000 cut
++  5 2 d800 cut
++  6 2 ffff cut
+-  5 2 0000 cut
+-  6 2 0000 cut
++  5 2 ffff cut
++  6 2 0cb0 cut
+-  16 2 0001
++  16 2 ffff
+-  6 2 0000 cut
++  6 2 8000 cut
+-  6 2 0000 cut
++  6 2 4000 cut
+-  11 2 9446 cut
++  11 2 6bba cut
+-  5 2 0000 cut
+-  6 2 0000 cut
++  5 2 d800 cut
++  6 2 ffff cut
+-  5 2 0000 cut
+-  6 2 0000 cut
++  5 2 ffff cut
++  6 2 0cb0 cut
+-  16 2 0001
++  16 2 ffff cut
+-  5 2 0000 cut
+-  6 2 0000 cut
++  5 2 fffe cut
++  6 2 8000 cut
+-  6 2 0000 cut
++  6 2 4000 cut
+-  4 4 ffffffff
++  4 4 ffffffff cut
+-  11 4 00049446
++  11 4 fffb6bba
+-  5 4 80000000 cut
+-  6 4 80000000 cut
++  5 4 7e11d800 cut
++  6 4 ffffffff cut
+-  5 4 80000000 cut
+-  6 4 80000000 cut
++  5 4 ffffffff cut
++  6 4 59cf0cb0 cut
+-  16 4 00000001
++  16 4 ffffffff
+-  6 4 80000000 cut
++  6 4 a4c68000 cut
+-  6 4 80000000 cut
++  6 4 107a4000 cut
+-  11 4 00049446
++  11 4 fffb6bba cut
+-  6 4 00000000 cut
++  6 4 ffffffff cut
+-  5 4 00000000 cut
+-  6 4 00000000 cut
++  5 4 ffffffff cut
++  6 4 59cf0cb0 cut
+-  16 4 00000001
++  16 4 ffffffff cut
+-  5 4 00000000 cut
++  5 4 fffffffe cut
+-  11 8 0000000000049446
++  11 8 fffffffffffb6bba
+-  6 8 8000000000000000 cut
++  6 8 7fffffffffffffff cut
+-  5 8 8000000000000000 cut
++  5 8 7fffffffffffffff cut
+-  16 8 0000000000000001
++  16 8 ffffffffffffffff
+-  11 8 0000000000049446
++  11 8 fffffffffffb6bba cut
+-  6 8 0000000000000000 cut
+-  7 8 0000000000000000 cut
++  6 8 ffffffffffffffff cut
++  7 8 0000000000000000
+-  5 8 0000000000000000 cut
+-  6 8 0000000000000000 cut
++  5 8 ffffffffffffffff cut
++  6 8 fe4964b459cf0cb0 cut
+-  16 8 0000000000000001
++  16 8 ffffffffffffffff cut
+-  5 8 0000000000000000 cut
++  5 8 fffffffffffffffe cut
+-  11 4 489288c0
++  11 4 c89288c0
+-  16 4 3f800000
++  16 4 bf800000
+-  11 8 4112511800000000
++  11 8 c112511800000000
+-  16 8 3ff0000000000000
++  16 8 bff0000000000000
+-  5 6 "1.5e10"
++  5 11 "150000" cut
+-  6 5 "-1e17"
++  6 22 "-1.234" cut
+-  5 5 "1e-38"
++  5 11 "1.1754" cut
+-  5 6 "1.68e7"
+-  6 4 "1e14"
++  5 8 "167772" cut
++  6 15 "100000" cut
+-  5 6 "1.2e-5"
+-  6 4 "1e-5"
++  5 11 "0.0000" cut
++  6 7 "0.0000" cut
+-  6 6 "1.23e8"
++  6 13 "123456" cut
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
+-  4 0-0-0 0:0:0.0 type 0 cut
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
+-  12 2000-20-26 0:0:0.0 type 0 cut
+-  13 leftover bytes
+-  14 leftover bytes
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
+-  1 2000-2-55 0:0:0.0 type 0 cut
+-  2 838-86-7 0:0:0.0 type 0 cut
+-  3 2000-42-94 96:72:96.0 type 1 cut
+-  4 0-0-0 0:0:0.0 type 1 cut
+-  5 leftover bytes
+-  6 leftover bytes
+-  7 leftover bytes
+-  8 leftover bytes
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
+-  10 1969-2-3 0:0:0.0 type 1 cut
++  10 1969-2-3 0:0:0.0 type 1
+-  12 2000-19-1 0:0:0.0 type 0 cut
+-  13 leftover bytes
+-  14 leftover bytes
+-  15 0-0-0 0:0:0.0 type 1 cut
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
++  15 0-0-0 0:0:0.0 type 1
+-  5 leftover bytes
+-  6 leftover bytes
+-  7 2010-0-0 0:0:0.0 type 1
+-  8 2026-12-29 10:11:12.500000 type 1
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 2026-12-29 10:11:12.500000 type 1 cut
+-  10 0-0-0 0:0:0.0 type 1 cut
++  10 0-0-0 0:0:0.0 type 1
+-  13 leftover bytes
++  13 0-0-0 0:0:0.0 type -1 cut
+-  15 2026-12-29 0:0:0.0 type 1 cut
++  15 2026-12-29 0:0:0.0 type 1
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
+-  4 0-0-0 0:0:0.0 type 0 cut
+-  5 leftover bytes
+-  6 leftover bytes
+-  7 0-0-0 0:0:0.0 type -1 cut
+-  8 leftover bytes
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
+-  12 2000-21-55 0:0:0.0 type 0 cut
+-  13 leftover bytes
+-  14 2010-11-12 0:0:0.0 type 0
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 10:11:12.0 type 2 cut
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
+-  4 2026-12-29 10:11:12.0 type 1
+-  5 leftover bytes
+-  6 leftover bytes
+-  7 0-0-0 0:0:0.0 type 0
+-  8 leftover bytes
++  4 2026-12-29 10:11:12.0 type 1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
+-  5 leftover bytes
+-  6 leftover bytes
+-  7 2001-0-0 0:0:0.0 type 0
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
+-  10 2026-12-29 0:0:0.0 type 1 cut
++  10 2026-12-29 0:0:0.0 type 1
+-  12 2000-20-0 0:0:0.0 type 0 cut
+-  13 leftover bytes
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
+-  15 2026-12-29 0:0:0.0 type 1 cut
++  15 2026-12-29 0:0:0.0 type 1
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
+-  5 leftover bytes
+-  6 leftover bytes
+-  7 2001-0-0 0:0:0.0 type 0
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 1 cut
+-  4 100-0-0 0:0:0.0 type 0
+-  5 leftover bytes
+-  6 leftover bytes
+-  7 2001-0-0 0:0:0.0 type 0
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 10:11:0.0 type 2 cut
++  9 null
++  10 null
++  11 null
++  12 null
++  13 null
++  14 -0-0-0 838:59:59.0 type 2 cut
++  15 null
++  16 null
++time, row 1: 101
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
+-  9 null
+-  10 null
+-  11 null
+-  12 null
+-  13 null
+-  14 leftover bytes
+-  15 null
+-  16 null
+-time, row 1: 101
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
+-  4 0-0-0 0:0:0.0 type 0 cut
+-  5 0-0-0 0:0:0.0 type 2
+-  6 0-0-0 0:0:0.0 type 2
+-  7 0-0-0 0:0:12.500000 type 2
+-  8 0-0-0 0:0:12.0 type 2
+-  12 2000-20-26 0:0:0.0 type 0 cut
+-  13 leftover bytes
+-  14 leftover bytes
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
+-  0 2000-1-27 0:0:0.0 type 0
+-  1 2000-2-55 0:0:0.0 type 0 cut
+-  2 838-86-7 0:0:0.0 type 0 cut
+-  3 2000-42-94 96:72:96.0 type 1 cut
+-  4 0-0-0 0:0:0.0 type 1 cut
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 -0-0-0 0:0:0.1000 type 2
+-  8 -0-0-0 0:0:12.750000 type 2 cut
++  0 2000-1-27 0:0:0.0 type 0 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
+-  12 2000-19-1 0:0:0.0 type 0 cut
+-  13 leftover bytes
+-  14 0-0-0 0:0:0.0 type -2
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
++  0 0-0-0 0:0:0.0 type 1 cut
++  1 0-0-0 0:0:0.0 type 1 cut
++  2 0-0-0 0:0:0.0 type 1 cut
++  3 0-0-0 0:0:0.0 type 1 cut
++  4 0-0-0 0:0:0.0 type 1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 2026-12-29 10:11:12.500000 type 1 cut
++  9 0-0-0 0:0:0.0 type 0 cut
++  10 0-0-0 0:0:0.0 type 1 cut
++  11 0-0-0 10:11:12.990000 type 2
++  12 0-0-0 0:0:0.0 type 1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
++  15 2026-12-29 0:0:0.0 type 1 cut
++  16 -0-0-0 0:0:1.0 type 2
++time, row 4: 101
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
++  9 2026-1-1 0:0:0.0 type 0 cut
++  10 2026-1-1 0:0:0.1000 type 1 cut
++  11 0-0-0 24:0:0.0 type 2
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 10:11:12.0 type 2
++  15 9999-12-31 23:59:59.0 type 1 cut
++  16 0-0-0 0:0:1.0 type 2
++time, row 5: 101
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 2026-12-29 0:0:0.0 type 0 cut
++  4 2026-12-29 10:11:12.0 type 1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
++  9 null
++  10 null
++  11 null
++  12 null
++  13 null
++  14 null
++  15 null
++  16 null
++time, row 6: 101
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 2000-12-31 0:0:0.0 type 0 cut
++  4 1999-12-31 0:0:0.0 type 0 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
++  9 2026-12-29 0:0:0.0 type 0 cut
++  10 2026-12-29 0:0:0.0 type 1 cut
++  11 0-0-0 1:0:0.0 type 2
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
++  15 2026-12-29 0:0:0.0 type 1 cut
++  16 0-0-0 1:0:0.0 type 2
++time, row 7: 101
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 2000-1-1 0:0:0.0 type 0 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
++  9 null
++  10 null
++  11 null
++  12 null
++  13 null
++  14 2026-12-29 0:0:0.0 type 0 cut
++  15 null
++  16 null
++time, row 8: 101
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 10:11:0.0 type 2
++  9 null
++  10 null
++  11 null
++  12 null
++  13 null
++  14 -0-0-0 838:59:59.0 type 2
++  15 null
++  16 null
++moment, row 1: 101
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
++  9 2026-12-29 0:0:0.0 type 0
++  10 2026-12-29 1:2:3.456000 type 1
++  11 -0-0-0 30:1:2.500000 type 2
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
++  15 2026-12-29 1:2:3.0 type 1
++  16 0-0-0 1:2:3.0 type 2
++moment, row 2: 101
++  0 2000-1-27 0:0:0.0 type 0
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
++  9 1969-2-3 0:0:0.0 type 0
++  10 1969-2-3 0:0:0.0 type 1
++  11 0-0-0 0:0:0.0 type 2
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
++  15 0-0-0 0:0:0.0 type 1
++  16 0-0-0 838:59:59.0 type 2
++moment, row 3: 101
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 0:1:0.0 type 2
+-  8 2026-12-29 10:11:12.500000 type 1
+-  9 0-0-0 0:0:0.0 type 0 cut
+-  10 0-0-0 0:0:0.0 type 1 cut
+-  11 0-0-0 10:11:12.990000 type 2
+-  12 0-0-0 0:0:0.0 type 1
+-  13 leftover bytes
+-  14 0-0-0 0:3:0.0 type 2
+-  15 2026-12-29 0:0:0.0 type 1 cut
+-  16 -0-0-0 0:0:1.0 type 2
+-time, row 4: 101
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
+-  4 0-0-0 0:0:0.0 type 0 cut
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 9999:99:99.999000 type -1 cut
+-  8 0-0-0 0:0:42.0 type 2
+-  9 2026-1-1 0:0:0.0 type 0 cut
+-  10 2026-1-1 0:0:0.1000 type 1 cut
+-  11 0-0-0 24:0:0.0 type 2
+-  12 2000-21-55 0:0:0.0 type 0 cut
+-  13 leftover bytes
+-  14 0-0-0 10:11:12.0 type 2
+-  15 9999-12-31 23:59:59.0 type 1 cut
+-  16 0-0-0 0:0:1.0 type 2
+-time, row 5: 101
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 2026-12-29 0:0:0.0 type 0
+-  4 2026-12-29 10:11:12.0 type 1
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 0:0:0.0 type 2
+-  8 leftover bytes
+-  9 null
+-  10 null
+-  11 null
+-  12 null
+-  13 null
+-  14 null
+-  15 null
+-  16 null
+-time, row 6: 101
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 2000-12-31 0:0:0.0 type 0
+-  4 1999-12-31 0:0:0.0 type 0
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 0:0:1.0 type 2
+-  8 0-0-0 0:0:0.0 type -1 cut
+-  9 2026-12-29 0:0:0.0 type 0 cut
+-  10 2026-12-29 0:0:0.0 type 1 cut
+-  11 0-0-0 1:0:0.0 type 2
+-  12 2000-20-0 0:0:0.0 type 0 cut
+-  13 leftover bytes
+-  14 0-0-0 10:11:12.0 type -2
+-  15 2026-12-29 0:0:0.0 type 1 cut
+-  16 0-0-0 1:0:0.0 type 2
+-time, row 7: 101
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
+-  4 2000-1-1 0:0:0.0 type 0
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 0:0:1.0 type 2
+-  8 0-0-0 0:20:26.0 type 2 cut
+-  9 null
+-  10 null
+-  11 null
+-  12 null
+-  13 null
+-  14 0-0-0 838:59:59.0 type 2 cut
+-  15 null
+-  16 null
+-time, row 8: 101
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 1 cut
+-  4 100-0-0 0:0:0.0 type 0
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 0:0:1.0 type 2
+-  8 0-0-0 10:11:0.0 type 2
+-  9 null
+-  10 null
+-  11 null
+-  12 null
+-  13 null
+-  14 -0-0-0 838:59:59.0 type 2
+-  15 null
+-  16 null
+-moment, row 1: 101
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
+-  4 0-0-0 0:0:0.0 type 0 cut
+-  5 0-0-0 0:0:0.0 type -1
+-  6 0-0-0 0:0:0.0 type -1
+-  7 0-0-0 0:0:0.0 type -1
+-  8 0-0-0 0:0:0.0 type -1
+-  9 2026-12-29 0:0:0.0 type 0
+-  10 2026-12-29 1:2:3.456000 type 1
+-  11 -0-0-0 30:1:2.500000 type 2
+-  12 2000-20-26 0:0:0.0 type 0 cut
+-  13 0-0-0 0:0:0.0 type -2
+-  14 -0-0-0 838:59:59.0 type -2
+-  15 2026-12-29 1:2:3.0 type 1
+-  16 0-0-0 1:2:3.0 type 2
+-moment, row 2: 101
+-  0 2000-1-27 0:0:0.0 type 0
+-  1 2000-2-55 0:0:0.0 type 0 cut
+-  2 838-86-7 0:0:0.0 type 0 cut
+-  3 2000-42-94 96:72:96.0 type 1 cut
+-  4 0-0-0 0:0:0.0 type 1 cut
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 0:0:0.0 type -2
+-  8 0-0-0 0:0:0.0 type -2
+-  9 1969-2-3 0:0:0.0 type 0
+-  10 1969-2-3 0:0:0.0 type 1
+-  11 0-0-0 0:0:0.0 type 2
+-  12 2000-19-1 0:0:0.0 type 0 cut
+-  13 0-0-0 0:0:0.0 type -2
+-  14 -0-0-0 838:59:59.0 type -2
+-  15 0-0-0 0:0:0.0 type 1
+-  16 0-0-0 838:59:59.0 type 2
+-moment, row 3: 0
+-  0 0-0-0 0:0:0.0 type 1
+-  1 0-0-0 0:0:0.0 type 1
+-  2 0-0-0 0:0:0.0 type 1
+-  3 0-0-0 0:0:0.0 type 1
+-  4 0-0-0 0:0:0.0 type 1
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 2010-0-0 0:0:0.0 type 1
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
+-  13 0-0-0 0:0:0.0 type -2
+-  14 0-0-0 0:0:0.0 type -1
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
+-  4 0-0-0 0:0:0.0 type 0 cut
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 0:0:0.0 type -1
+-  8 2026-12-29 10:11:12.500000 type -2
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
+-  12 2000-21-55 0:0:0.0 type 0 cut
+-  13 0-0-0 0:0:0.0 type -2
+-  14 2010-11-12 0:0:0.0 type 0
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 10:11:12.0 type 2
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 0-0-0 0:0:0.0 type 0
+-  8 2026-12-29 10:11:12.500000 type -2
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 2001-0-0 0:0:0.0 type 0
+-  8 0-0-0 0:0:0.0 type -1
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
+-  12 2000-20-0 0:0:0.0 type 0 cut
+-  13 0-0-0 0:0:0.0 type -2
+-  14 0-0-0 0:0:0.0 type -1
++  12 0-0-0 0:0:0.0 type -1 cut
++  13 0-0-0 0:0:0.0 type -1 cut
++  14 0-0-0 0:0:0.0 type -1 cut
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 0 cut
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 2001-0-0 0:0:0.0 type 0
+-  8 0-0-0 0:0:0.0 type -1
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 0:0:0.0 type -1 cut
+-  0 0-0-0 0:0:0.0 type 0 cut
+-  1 0-0-0 0:0:0.0 type 0 cut
+-  2 0-0-0 0:0:0.0 type 0 cut
+-  3 0-0-0 0:0:0.0 type 1 cut
+-  4 100-0-0 0:0:0.0 type 0
+-  5 0-0-0 0:0:0.0 type -2
+-  6 0-0-0 0:0:0.0 type -2
+-  7 2001-0-0 0:0:0.0 type 0
+-  8 0-0-0 0:0:0.0 type -1
+-  9 null
+-  10 null
+-  11 null
+-  12 null
+-  13 null
+-  14 2026-12-29 0:0:0.0 type -2
+-  15 null
+-  16 null
+-  field a (a) of test.kinds.kinds type=1 length=4 longest=4 flags=32768 decimals=0 charset=63 default=(none)
+-  field b (b) of test.kinds.kinds type=1 length=5 longest=4 flags=32864 decimals=0 charset=63 default=(none)
+-  field c (c) of test.kinds.kinds type=9 length=9 longest=9 flags=32768 decimals=0 charset=63 default=(none)
+-  field d (d) of test.kinds.kinds type=8 length=20 longest=21 flags=32768 decimals=0 charset=63 default=(none)
+-  field e (e) of test.kinds.kinds type=8 length=20 longest=21 flags=32800 decimals=0 charset=63 default=(none)
+-  field f (f) of test.kinds.kinds type=4 length=12 longest=331 flags=32768 decimals=31 charset=63 default=(none)
+-  field g (g) of test.kinds.kinds type=5 length=22 longest=331 flags=32768 decimals=31 charset=63 default=(none)
++  0 0-0-0 0:0:0.0 type -1 cut
++  1 0-0-0 0:0:0.0 type -1 cut
++  2 0-0-0 0:0:0.0 type -1 cut
++  3 0-0-0 0:0:0.0 type -1 cut
++  4 0-0-0 0:0:0.0 type -1 cut
++  5 0-0-0 0:0:0.0 type -1 cut
++  6 0-0-0 0:0:0.0 type -1 cut
++  7 0-0-0 0:0:0.0 type -1 cut
++  8 0-0-0 10:11:0.0 type 2
++  9 null
++  10 null
++  11 null
++  12 null
++  13 null
++  14 -0-0-0 838:59:59.0 type 2
++  15 null
++  16 null
++  field a (a) of test.kinds.kinds type=1 length=4 longest=3 flags=32768 decimals=0 charset=63 default=(none)
++  field b (b) of test.kinds.kinds type=1 length=5 longest=5 flags=32864 decimals=0 charset=63 default=(none)
++  field c (c) of test.kinds.kinds type=9 length=9 longest=7 flags=32768 decimals=0 charset=63 default=(none)
++  field d (d) of test.kinds.kinds type=8 length=20 longest=20 flags=32768 decimals=0 charset=63 default=(none)
++  field e (e) of test.kinds.kinds type=8 length=20 longest=20 flags=32800 decimals=0 charset=63 default=(none)
++  field f (f) of test.kinds.kinds type=4 length=12 longest=11 flags=32768 decimals=31 charset=63 default=(none)
++  field g (g) of test.kinds.kinds type=5 length=22 longest=22 flags=32768 decimals=31 charset=63 default=(none)
+-  field k (k) of test.kinds.kinds type=12 length=23 longest=36 flags=128 decimals=3 charset=63 default=(none)
+-  field l (l) of test.kinds.kinds type=11 length=13 longest=17 flags=128 decimals=2 charset=63 default=(none)
+-  field m (m) of test.kinds.kinds type=13 length=4 longest=6 flags=32864 decimals=0 charset=63 default=(none)
++  field k (k) of test.kinds.kinds type=12 length=23 longest=23 flags=128 decimals=3 charset=63 default=(none)
++  field l (l) of test.kinds.kinds type=11 length=13 longest=12 flags=128 decimals=2 charset=63 default=(none)
++  field m (m) of test.kinds.kinds type=13 length=4 longest=4 flags=32864 decimals=0 charset=63 default=(none)
+-  field p (p) of test.kinds.kinds type=12 length=19 longest=36 flags=128 decimals=0 charset=63 default=(none)
+-  field q (q) of test.kinds.kinds type=11 length=10 longest=17 flags=128 decimals=0 charset=63 default=(none)
++  field p (p) of test.kinds.kinds type=12 length=19 longest=19 flags=128 decimals=0 charset=63 default=(none)
++  field q (q) of test.kinds.kinds type=11 length=10 longest=9 flags=128 decimals=0 charset=63 default=(none)
+== mishaps
+-execute after the end: 2013 HY000 Lost connection to MySQL server during query
+-SELECT 1: 2013 HY000 "Lost connection to MySQL server during query"
++execute after the end: 2006 HY000 MySQL server has gone away
++SELECT 1: 2006 HY000 "MySQL server has gone away"
+-execute on the new connection: 2013 HY000 Lost connection to MySQL server during query
++execute on the new connection: 2056 HY000 Statement closed indirectly because of a preceding mysql_real_connect() call
+-execute: 2013 HY000 Lost connection to MySQL server during query
++execute: 2056 HY000 Statement closed indirectly because of a preceding mysql_real_connect() call
+-execute: 2013 HY000 Lost connection to MySQL server during query
++execute: 2056 HY000 Statement closed indirectly because of a preceding mysql_real_connect() call

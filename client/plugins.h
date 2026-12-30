@@ -109,8 +109,18 @@ static inline void mysql_server_end(void) {
   mysql_reset_server_public_key();
 }
 
-#define mysql_library_init mysql_server_init
-#define mysql_library_end mysql_server_end
+static inline int mysql_library_init(int argc, char **argv, char **groups) {
+  return mysql_server_init(argc, argv, groups);
+}
+
+static inline void mysql_library_end(void) {
+  mysql_server_end();
+}
+
+/* A program never contains the server itself. */
+static inline int mysql_embedded(void) {
+  return 0;
+}
 
 static inline bool mysql_thread_init(void) {
   return false;

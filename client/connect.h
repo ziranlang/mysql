@@ -256,6 +256,10 @@ static inline ZmStatus zm_start(MYSQL *m) {
     m->insert_id = 0;
     m->field_count = m->warning_count = 0;
     if (l->open && again && zm_is_gone(m)) {
+      /* The program has to know that the first part of its transaction is lost. */
+      if (m->server_status & SERVER_STATUS_IN_TRANS) {
+        return zm_lost(m, 2013);
+      }
       zm_disconnect(m);
     }
     if (l->open) {

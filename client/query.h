@@ -436,7 +436,7 @@ mysql_send_query_nonblocking(MYSQL *m, const char *sql, unsigned long size) {
 
 static inline bool mysql_read_query_result(MYSQL *m) {
   zm_block(m);
-  if (m->link.state != ZM_SENT) {
+  if (m->link.state != ZM_SENT && !m->link.at_result) {
     return zm_fail(m, 2014);
   }
   return zm_read_answer(m) != NET_ASYNC_COMPLETE;
@@ -821,6 +821,89 @@ static inline enum net_async_status mysql_free_result_nonblocking(MYSQL_RES *res
     zm_free_result(res);
   }
   return NET_ASYNC_COMPLETE;
+}
+
+/* ---- results of the program ---- */
+
+/* A stored result for rows of the program itself, with a copy of its columns. FIELDS
+ * can be NULL. Returns NULL if there is no memory, no column, or a column without a
+ * name. */
+static inline MYSQL_RES *zx_mysql_buffer_create(unsigned int count,
+                                                const MYSQL_FIELD *fields) {
+  MYSQL_RES *res = count ? calloc(1, sizeof *res) : NULL;
+  if (!res) {
+    return NULL;
+  }
+  res->count = count;
+  res->ended = true;
+  if (!fields) {
+    return res;
+  }
+  res->fields = zm_pool_take(&res->pool, (size_t)count * sizeof *fields);
+  for (unsigned int i = 0; res->fields && i < count; i++) {
+    MYSQL_FIELD *f = &res->fields[i];
+    *f = fields[i];
+    f->extension = NULL;
+    f->max_length = 0;
+    char **texts[] = {&f->name, &f->org_name, &f->table, &f->org_table,
+                      &f->db,   &f->catalog,  &f->def};
+    const unsigned int sizes[] = {
+        f->name_length, f->org_name_length, f->table_length, f->org_table_length,
+        f->db_length,   f->catalog_length,  f->def_length};
+    for (int k = 0; k < 7; k++) {
+      const char *from = *texts[k];
+      *texts[k] = from ? zm_pool_copy(&res->pool, from, sizes[k]) : NULL;
+      if (from ? !*texts[k] : sizes[k] || !k) {
+        zm_free_result(res);
+        return NULL;
+      }
+    }
+  }
+  if (!res->fields) {
+    zm_free_result(res);
+    return NULL;
+  }
+  return res;
+}
+
+/* Add a row: one value and its length for each column. A value of NULL is SQL NULL.
+ * Returns 1 and changes nothing if there is no memory. */
+static inline int zx_mysql_buffer_append(MYSQL_RES *res, const char *const *values,
+                                         const unsigned long *lengths) {
+  if (!res || res->client || !values || !lengths) {
+    return 1;
+  }
+  uint64_t size =
+      sizeof(ZmRow) + (uint64_t)res->count * (sizeof(char *) + sizeof(unsigned long));
+  for (unsigned int i = 0; i < res->count; i++) {
+    if (values[i]) {
+      if (lengths[i] >= SIZE_MAX / 4 || size > SIZE_MAX / 4) {
+        return 1;
+      }
+      size += (uint64_t)lengths[i] + 1;
+    }
+  }
+  ZmRow *row = size <= SIZE_MAX / 4 ? zm_pool_take(&res->pool, (size_t)size) : NULL;
+  if (!row) {
+    return 1;
+  }
+  row->next = NULL;
+  row->lengths = (unsigned long *)(void *)(row->values + res->count);
+  char *to = (char *)(row->lengths + res->count);
+  for (unsigned int i = 0; i < res->count; i++) {
+    row->values[i] = values[i] ? to : NULL;
+    row->lengths[i] = values[i] ? lengths[i] : 0;
+    if (values[i]) {
+      memcpy(to, values[i], lengths[i]);
+      to += lengths[i];
+      *to++ = 0;
+    }
+  }
+  if (!res->next) {
+    res->next = row;
+  }
+  zm_add_row(res, row);
+  return 0;
 }
 
 /* ---- the next result ---- */

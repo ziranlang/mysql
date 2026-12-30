@@ -1,6 +1,8 @@
-# MySQL client
+# MariaDB and MySQL client
 
-This module gives C99 programs on ZX the API of libmysqlclient 8.4.4: connections, queries, prepared statements, nonblocking calls, session tracking, client plugins, the binary log and the functions that need no server.
+This module gives C99 programs on ZX a client for MariaDB and MySQL servers: connections with TLS, queries, prepared statements, stored procedures, nonblocking calls, client plugins and the binary log. `<mysql.h>` has the C API that existing programs use, with the additions of MariaDB.
+
+The client is Ziran's own C99 code and speaks the client/server protocol itself. No other client library is needed to build or run a program, and none is shipped with it.
 
 ## Connect to a server
 
@@ -27,206 +29,74 @@ int main(void) {
 }
 ```
 
-Connections run on Linux with Oracle's libmysqlclient 8.4.4. Get it with `python3 -B build-linux.py`, which prints the `PKG_CONFIG_PATH` to set before `ziran run` or `ziran build`. The script downloads a fixed archive, compares its SHA-256 digest and puts the client in `build/linux`. Programs that make no connection do not need the library.
+`localhost` or a NULL host uses the Unix socket, any other host uses TCP. A program can also give several hosts, such as `"one:3307,two"`, a DNS service name to `mysql_real_connect_dns_srv`, or one text to `mariadb_connect`, such as `"host=db;user=shop;password=secret"`. A value in that text cannot contain a semicolon.
 
-libmysqlclient has the GPL-2.0 license with the Universal FOSS Exception. This module does not contain it. Read those terms before you ship the library with a program.
+Sockets, TLS and files belong to the computer, so they go through the small host file `host.c`, which uses OpenSSL. It is written for Linux and has been tested there. There is no such file for Windows and browsers yet, so programs cannot connect on them.
 
-Results, errors and texts behave as in libmysqlclient. A stored result lives in the memory of the program, so it stays valid after `mysql_close`. These parts differ:
+## Security
 
-- A callback can read its connection, but not run commands on it or close it.
-- `mysql_client_register_plugin` accepts authentication plugins that the program implements. `<mysql/client_plugin.h>` declares them.
-- The library loads its own plugins from its default folder or `LIBMYSQL_PLUGIN_DIR`. `MYSQL_PLUGIN_DIR` is stored, but not used. `mysql_load_plugin` cannot pass arguments.
-- `mysql_plugin_options` sets text options of the library's plugins.
-- Certificates, option files, public keys and files for `LOAD DATA LOCAL` are files of the computer, as in libmysqlclient.
-- `<my_getopt.h>` and `<my_default.h>` declare the option parser and option file reader that the library exports without a header.
+| Setting | Behaviour |
+| --- | --- |
+| TLS | Used when the server offers it. Set `MYSQL_OPT_SSL_MODE` to `SSL_MODE_REQUIRED`, `SSL_MODE_VERIFY_CA` or `SSL_MODE_VERIFY_IDENTITY` to insist on it and on a certificate |
+| `MYSQL_OPT_SSL_VERIFY_SERVER_CERT` | Checks the certificate and the name. A MariaDB 11.4 server without a trusted certificate can prove with the password that it is the right one |
+| Fingerprints | `MARIADB_OPT_TLS_PEER_FP` has the one of the certificate, `MARIADB_OPT_TLS_PEER_FP_LIST` names a file with them |
+| Passwords as clear text | Refused, unless `MYSQL_ENABLE_CLEARTEXT_PLUGIN` is on |
+| `LOAD DATA LOCAL` | Off. `MYSQL_OPT_LOCAL_INFILE` allows every file, `MYSQL_OPT_LOAD_DATA_LOCAL_DIR` one folder |
 
-`python3 -B build-linux.py --server` also gets a MySQL server for the tests. `python3 -B tests/engine.py` starts private servers in a temporary folder, runs the test programs natively and from saved ZX images, compares the text and stops the servers.
+The client signs in with `mysql_native_password`, `caching_sha2_password`, `sha256_password`, `client_ed25519`, `parsec`, `dialog` and `mysql_clear_password`. An account with the `auth_socket` or `unix_socket` plugin of a server needs none of them, because the server knows who opened the socket. `MARIADB_OPT_RESTRICTED_AUTH` limits this list, and `mysql_client_register_plugin` adds a plugin that the program contains.
 
-## Handles and options
+Prefer prepared statements to texts that you escape yourself. `mysql_real_escape_string` follows the character set of the connection. `mysql_escape_string` knows no connection, so do not use it to secure queries. `mysql_real_escape_string_quote` also escapes identifiers in backticks. All of them need `2 * length + 1` bytes.
 
- `mysql_init(NULL)` allocates a handle and
-`mysql_init(&storage)` initializes caller-owned `MYSQL` storage. Check for
-NULL, then call `mysql_close` once per successful initialization. It releases
-all owned values and frees only library-allocated handles. Treat `MYSQL` as
-opaque and never copy an initialized handle.
+The client checks every length that a server sends. `python3 -B tests/fuzz.py` changes recorded answers of both servers and reads them with checks for addresses and undefined behaviour.
 
-```c
-MYSQL *client = mysql_init(NULL);
-if (!client) return 1;
-unsigned int timeout = 5, saved = 0;
-int failed = mysql_options(client, MYSQL_OPT_CONNECT_TIMEOUT, &timeout) ||
-             mysql_get_option(client, MYSQL_OPT_CONNECT_TIMEOUT, &saved) ||
-             saved != timeout;
-mysql_close(client);
-return failed;
+## Nonblocking calls
+
+Both kinds work and can be mixed with blocking calls on other connections. The functions that end in `_nonblocking` return `NET_ASYNC_NOT_READY` until they are done. Those with `_start` and `_cont` return the events to wait for. On ZX, `poll` does not know the socket of a connection, so wait with `zx_mysql_wait(client, events, milliseconds)`. A plugin of the program blocks while it signs in.
+
+## Results of the program
+
+`zx_mysql_buffer_create(count, fields)` makes a stored result for rows of the program. It copies the columns, or has none if `fields` is NULL. `zx_mysql_buffer_append(result, values, lengths)` copies one row, where a NULL value is SQL NULL, and returns 1 if there is no memory. All functions for stored results work on it.
+
+## Character sets
+
+`mysql_set_character_set` selects one of the 41 client encodings, and `utf8` means `utf8mb3`. New connections use `utf8mb4`, and a handle without a connection begins with `latin1`. `auto` and files with other character sets are not supported.
+
+## Text functions without a client
+
+`<mysql.h>` has `mysql_hex_string(to, from, length)` and `mysql_escape_string(to, from, length)`. The ZX entry `ziran/mysql/mysql` gives both to other languages as `(input: string) => string` over UTF-8 text.
+
+## Differences from other clients
+
+- ZX has no address for a function that a `void *` could hold. Use `zx_mysql_callbacks(client, progress, tell, data)` in place of `MYSQL_PROGRESS_CALLBACK` and `MARIADB_OPT_STATUS_CALLBACK`, which fail with error 2054.
+- `mysql_load_plugin` loads no native files. `MYSQL_PLUGIN_DIR` is stored, but not used.
+- `mysql_options` refuses unknown options, `MARIADB_OPT_CONNECTION_READ_ONLY`, `MARIADB_OPT_SKIP_READ_RESPONSE` and FIPS mode with error 2054.
+- The end of a program does not end what a header keeps: registered plugins, the server key and `mysql_set_local_infile_default` belong to one C file, because the whole client is in headers.
+- Listing processes, `mysql_kill`, `mysql_refresh` and `mysql_shutdown` send SQL statements.
+- A read timeout applies to each wait for the server, and options stay after a failed connection.
+- Option files that a program names must exist and be well formed, or connecting fails with error 2000. A size such as `2M` counts in mebibytes.
+- Escaping in `gb18030` also protects a character that the text cuts off, so that a quote after it cannot end the SQL text.
+- With `MYSQL_OPT_RECONNECT`, a connection that ends inside a transaction gives error 2013 once before the client connects again. Statements of the old connection then give error 2056, and need a new `mysql_stmt_init`. A server that closed the connection before a command gives error 2006.
+- `MYSQL_FIELD.max_length` of a stored prepared result has the exact length of dates and times.
+- Bound results keep the sign of negative times, report an unsigned number that does not fit a signed buffer, and give type -1 for an invalid date. A number that is too long for a text buffer is cut and reported.
+- `MY_CHARSET_INFO.state` is always 0.
+- `mariadb_convert_string`, `mariadb_rpl_extract_rows` and `mysql_get_server_name` are missing. The first is deprecated and the documentation does not describe the others well enough. The binary log reader has no semisynchronous mode and does not unpack compressed events.
+- `mariadb_get_infov` does not know the values for the error table and for certificate details.
+
+## Tests
+
+`python3 -B tests/download.py` gets a MariaDB 11.8.10 and a MySQL 8.4.4 server for Linux on x86-64. They are official builds with fixed SHA-256 digests, go to `build` and are used by tests only. Each test starts its own servers in a temporary folder and stops them at the end. Sockets need a short path, so keep `TMPDIR` short.
+
+```sh
+python3 -B tests/run.py              # every program, natively with checks and as a ZX image
+python3 -B tests/run.py signin       # one program
+python3 -B tests/reference.py        # compare with the client library that comes with the MySQL server
+python3 -B tests/fuzz.py 60          # change recorded answers for 60 seconds, needs Clang
 ```
 
-The `mysql_option` enum lists the supported per-handle settings. Set timeouts,
-protocol, retry count, local infile and SSL mode with `unsigned int *`, packet
-size with `unsigned long *` and flags with `bool *`. Read with the same types.
-`MYSQL_OPT_COMPRESS` enables compression and `MYSQL_OPT_NAMED_PIPE` selects
-pipe protocol even with a NULL argument. NULL also enables local infile.
-String setters copy NUL-terminated input. Read into `char *` via its address.
-The returned string is borrowed until replacement or close.
-
-Use `mysql_options4(client, MYSQL_OPT_CONNECT_ATTR_ADD, key, value)` to store
-an attribute. Use `mysql_options` with `MYSQL_OPT_CONNECT_ATTR_DELETE` and a
-key or `MYSQL_OPT_CONNECT_ATTR_RESET` and NULL. The encoded limit is 65,536
-bytes per handle. Check the return code first. `mysql_errno`, `mysql_error`
-and `mysql_sqlstate` retain attribute errors across successful option calls.
-Unknown options return 1. Storing settings performs no I/O or TLS negotiation.
-
-## Handle metadata
-
-`mysql_get_host_info`, `mysql_get_proto_info`, `mysql_thread_id` and
-`mysql_get_server_info` read stored connection metadata.
-`mysql_get_server_version` converts a version such as `8.4.4-commercial` to
-80404. With no server version it returns zero and sets error 2014 (`HY000`).
-
-`mysql_info`, `mysql_affected_rows`, `mysql_insert_id`, `mysql_field_count`
-and `mysql_warning_count` read result status. `mysql_more_results`
-tests the `SERVER_MORE_RESULTS_EXISTS` bit without advancing the result.
-Strings are borrowed. Fresh handles have NULL strings and zero counters.
-
-## Statements before preparation
-
-`mysql_stmt_init(client)` allocates an unprepared `MYSQL_STMT`. Check for
-NULL. Call `mysql_stmt_close(stmt)` once for every successful allocation,
-even if `mysql_close(client)` has already detached the statement.
-
-`mysql_stmt_attr_set` and `mysql_stmt_attr_get` return false on success.
-Pass a pointer to the indicated value for each attribute.
-
-| Attribute | Type | Default | NULL setter |
-| --- | --- | --- | --- |
-| `STMT_ATTR_UPDATE_MAX_LENGTH` | `bool` | false | clears flag |
-| `STMT_ATTR_CURSOR_TYPE` | `unsigned long` | `CURSOR_TYPE_NO_CURSOR` | clears cursor |
-| `STMT_ATTR_PREFETCH_ROWS` | `unsigned long` | 1 | fails and retains value |
-
-Only no cursor and read-only cursor are accepted. Inspect `mysql_stmt_errno`,
-`mysql_stmt_sqlstate` and `mysql_stmt_error` on the individual statement.
-Before preparation, `mysql_stmt_reset` preserves attributes and diagnostics.
-Closing the client sets statement error 2056. Reset after detachment fails
-with 2013.
-
-## Buffered results in C99
-
-For an existing buffered `MYSQL_RES`, use `mysql_num_rows`, `mysql_num_fields`
-and `mysql_result_metadata` to inspect its shape. `mysql_fetch_fields` and
-`mysql_fetch_field_direct` borrow metadata without moving the field cursor.
-`mysql_fetch_field` advances only when it returns a field. Metadata can be
-absent even when the column count is positive.
-
-`mysql_field_tell` and `mysql_row_tell` identify the next field and row.
-`mysql_field_seek` and `mysql_row_seek` return the old position. Keep row
-positions within the same result. `mysql_data_seek` walks from the first row
-using a zero-based index. Either row seek invalidates `mysql_fetch_lengths`.
-Stop when `mysql_fetch_row` returns NULL. `mysql_eof` reports the stored flag,
-which can already be true before the first buffered row is read.
-
-`mysql_fetch_row_nonblocking(result, &row)` completes immediately with
-`NET_ASYNC_COMPLETE` for buffered data. It shares the blocking cursor. At the
-end it writes NULL and keeps the previous row available to `mysql_fetch_lengths`.
-A blocking fetch at the end clears that row.
-
-### Owned buffers
-
-Use `zx_mysql_buffer_create(column_count, fields)` to import a positive number
-of columns. Pass NULL for absent metadata. The helper copies each field string
-using its declared byte length. Private field extensions are unsupported. Check
-for NULL on failure. `zx_mysql_buffer_append(result, values, lengths)` copies
-one row from arrays of `const char *` and `unsigned long`, one entry per column.
-A NULL pointer represents SQL NULL. Non-NULL values can contain zero bytes.
-Failed appends return 1 without changing the buffer. Appending at the end of
-an exhausted cursor makes the new row available on the next fetch.
-
-Call `mysql_free_result` or `mysql_free_result_nonblocking` once to release
-all rows, metadata and the result itself. The latter returns `NET_ASYNC_COMPLETE`.
-Both accept NULL. All borrowed pointers into the owned result expire on free.
-
-### Borrowed buffers
-
-For a zero-initialized caller-owned `MYSQL_RES`, both free functions leave
-storage untouched. The caller owns the field array, `MYSQL_DATA` list and lengths buffer (one
-`unsigned long` per column). Set `data_cursor` to the first node or call
-`mysql_data_seek(result, 0)`. Each row uses MySQL's packed layout. Non-NULL
-values occupy consecutive bytes with one terminator each. SQL NULL has a NULL
-pointer and occupies no bytes. The extra pointer at `row[field_count]` points
-just beyond the last terminator. This lets `mysql_fetch_lengths` count embedded
-zeros. Check the column pointer to distinguish SQL NULL from an empty value.
-Native library objects cannot cross into a program.
-
-## Character sets and escaping
-
-`mysql_character_set_name` and `mysql_get_character_set_info` report the active
-client character set, initially `latin1`. `MYSQL_SET_CHARSET_NAME` stores a
-preference. Call `mysql_set_character_set(client, "utf8mb4")` to select an
-encoding immediately. Check for zero before escaping. Names are ASCII
-case-insensitive and `utf8` means `utf8mb3`. The portable table covers the
-37 explicit client encodings in `mysql_charset.h`. Host locale detection
-(`auto`) and loading external charset files are unavailable. The directory
-option is reflected in metadata and errors. The header tracks lazy Latin-1
-registration flags within each translation unit.
-
-`mysql_real_escape_string(client, out, input, length)` and
-`mysql_real_escape_string_quote(client, out, input, length, quote)` take
-byte lengths and require separate `2 * length + 1` output storage. They copy
-valid multibyte sequences intact. String quoting protects malformed lead bytes
-when MySQL recognizes a multibyte prefix. Backtick quoting doubles only
-standalone backticks. No server SQL mode is assumed beyond the unconnected
-client defaults. After a failed selection, select a valid charset before reuse.
-The portable escape functions return `(unsigned long)-1` while selection is invalid.
-
-## Client strings
-
-`<mysql.h>` provides `mysql_hex_string(to, from, length)` and
-`mysql_escape_string(to, from, length)`. Pass a byte count and a separate
-output buffer of at least `2 * length + 1` bytes. Both return the byte count
-without the final NUL. Embedded zeros are data. The ZX entry `ziran/mysql/mysql`
-exposes each function as `(input: string) => string` over UTF-8 text.
-
-Use hex for binary diagnostics. The legacy escape operation has no connection,
-character set negotiation or SQL mode. Do not use it to secure queries. Use
-prepared statements instead.
+`tests/reference.txt` lists the lines where this client prints something else on purpose.
 
 ## Compatibility and reuse
 
-Checked Oracle MySQL 8.4.4 `include/mysql.h`, `sql-common/client.cc`,
-`libmysql/libmysql.cc`, `mysys/charset.cc`, the `strings/ctype-*` handlers and
-libmysqlclient (GPL-2.0 with the Universal FOSS Exception for the client).
-The parts without a server are an independent BSD implementation, which uses the Ziran BSD-3-Clause bytes module
-for UTF-8 sizing and hex encoding, and BSD-3-Clause `ziran/text` for strict
-UTF-8 decoding. MySQL-specific byte boundaries and invalid leads stay local. The adapter owns uppercase conversion and
-the seven MySQL escapes. No upstream source ships with it.
-The two string encoders allocate no memory and run in linear time.
-Handle ownership, option typing and attribute accounting are MySQL-specific
-and implemented locally. The ZX string bindings remain unchanged.
+The client was written from public documentation: the [protocol](https://mariadb.com/docs/server/reference/clientserver-protocol), [client API](https://mariadb.com/docs/connectors/mariadb-connector-c) and [nonblocking API](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library) of MariaDB, the [client/server protocol](https://dev.mysql.com/doc/dev/mysql-server/8.4.4/PAGE_PROTOCOL.html), [C API](https://dev.mysql.com/doc/c-api/8.4/en/) and [error messages](https://dev.mysql.com/doc/mysql-errors/8.4/en/client-error-reference.html) of MySQL, and from the answers of both servers. It contains no source of either project. Names of functions, options and errors, error texts and the numbers of character sets are the same, because programs and servers depend on them.
 
-Run from the SDK root with MySQL 8.4.4 development files on the compiler
-and linker paths. The test rejects other versions and checks lengths, output,
-terminators and guard bytes for every byte and byte pair, empty input, the
-full byte range and UTF-8 text.
-
-```sh
-MYSQL_CFLAGS="$(mysql_config --cflags)" MYSQL_LIBS="$(mysql_config --libs)" sh modules/mysql/tests/compare.sh
-./ziran run modules/mysql/tests/client.c
-./ziran run modules/mysql/tests/options.c
-./ziran run modules/mysql/tests/statements.c
-./ziran run modules/mysql/tests/results.c
-```
-
-`tests/charset.c` compares metadata and byte-for-byte escaping with Oracle,
-including every byte pair for the multibyte encodings and truncated sequences.
-`tests/client.c` checks charset APIs, disconnected diagnostics and public
-metadata fields on both clients and ZX. The getters reuse the handle and C99
-`strtoul` for the MySQL-specific version encoding.
-`tests/results.c` checks buffered traversal and NULL releases on both clients.
-Owned buffers use the module's allocator and are tested on native C and ZX.
-Only the native test obtains the Oracle method table from `mysql_init`.
-The linked cursor and packed length rules are specific to MySQL and implemented
-locally without allocating or copying rows.
-The same `tests/statements.c` assertions run against Oracle and the portable
-header, including both close orders and statement-specific errors.
-The comparison builds `tests/trace.c` twice and diffs defaults, replacements,
-flags, diagnostics and attribute limits. Set `CHECK_FLAGS=-fsanitize=address,undefined`
-to instrument the portable handle tests.
+It uses `ziran/crypto` for SHA-1, SHA-256 and SHA-512, `ziran/zip` for compression, `ziran/bytes` for hexadecimal texts and `ziran/text` for UTF-8. Everything here has the BSD-3-Clause license.

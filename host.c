@@ -935,6 +935,10 @@ static void op_folder(int64_t *at) {
 
 /* ---- the computer ---- */
 
+static int dns_number(const unsigned char *data) {
+  return data[0] << 8 | data[1];
+}
+
 static void op_service(int64_t *at) {
   const char *name = host_text(at[0]);
   unsigned char reply[NS_MAXMSG];
@@ -947,25 +951,37 @@ static void op_service(int64_t *at) {
     length = res_nquery(&state, name, ns_c_in, ns_t_srv, reply, sizeof reply);
     res_nclose(&state);
   }
-  ns_msg message;
-  int count = length > 0 && length <= (int)sizeof reply &&
-                      !ns_initparse(reply, length, &message)
-                  ? ns_msg_count(message, ns_s_an)
-                  : 0;
-  for (int i = 0; i < count; i++) {
-    ns_rr record;
+  if (length > (int)sizeof reply) {
+    length = -1;
+  }
+  /* A header of 12 bytes begins the answer, with the numbers of questions and records.
+   */
+  const unsigned char *at_record = reply + 12,
+                      *end = reply + (length < 12 ? 12 : length);
+  int questions = length < 12 ? 0 : dns_number(reply + 4);
+  int records = length < 12 ? 0 : questions + dns_number(reply + 6);
+  for (int i = 0; i < records; i++) {
+    int skipped = dn_skipname(at_record, end), rest = i < questions ? 4 : 10;
+    if (skipped < 0 || end - at_record < skipped + rest) {
+      break;
+    }
+    const unsigned char *head = at_record + skipped, *data = head + rest;
+    at_record = data;
+    if (i < questions) {
+      continue;
+    }
+    int type = dns_number(head), part = dns_number(head + 8);
+    if (part > end - data) {
+      break;
+    }
+    at_record = data + part;
     char host[NS_MAXDNAME], line[NS_MAXDNAME + 40];
-    if (ns_parserr(&message, ns_s_an, i, &record) || ns_rr_type(record) != ns_t_srv ||
-        ns_rr_rdlen(record) < 7) {
-      continue;
+    if (type == ns_t_srv && part >= 7 &&
+        dn_expand(reply, end, data + 6, host, sizeof host) >= 0) {
+      snprintf(line, sizeof line, "%d %d %d %s\n", dns_number(data),
+               dns_number(data + 2), dns_number(data + 4), host);
+      append(&text, &size, line);
     }
-    const unsigned char *data = ns_rr_rdata(record);
-    if (dn_expand(reply, reply + length, data + 6, host, sizeof host) < 0) {
-      continue;
-    }
-    snprintf(line, sizeof line, "%u %u %u %s\n", ns_get16(data), ns_get16(data + 2),
-             ns_get16(data + 4), host);
-    append(&text, &size, line);
   }
   at[0] = host_copy_text(text);
   free(text);

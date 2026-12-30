@@ -511,6 +511,11 @@ static inline int mysql_options(MYSQL *m, enum mysql_option option, const void *
     return 0;
   case MYSQL_PROGRESS_CALLBACK:
     return zm_no_function(m);
+  case MYSQL_OPT_SSL_FIPS_MODE:
+    if (arg && *(const unsigned int *)arg) {
+      return zm_fail_as(m, 2054, "This client cannot turn on the FIPS mode of OpenSSL");
+    }
+    break;
   case MYSQL_OPT_USE_RESULT:
   case MARIADB_OPT_TLS_CIPHER_STRENGTH:
     /* The documentation says that these have no effect. */

@@ -3,6 +3,7 @@
 The service _mysql._tcp.ziran.test has two hosts. The first one does not answer, so a client
 has to go on to the second one, which passes its connections to the socket in MYSQL_TEST.
 """
+import errno
 import fcntl
 from ipaddress import ip_address
 import os
@@ -12,6 +13,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 
 SERVICE = '_mysql._tcp.ziran.test'
 CLOSED, OPEN = 3310, 3311
@@ -27,6 +29,18 @@ def name_servers():
         lines = []
     given = [line.split()[1] for line in lines if line.startswith('nameserver') and len(line.split()) > 1]
     return [ip_address(name) for name in given if '%' not in name] or [ip_address('127.0.0.1')]
+
+
+def bind(listener, address):
+    """Listen at a new address, which the system can take a moment to check."""
+    for _ in range(500):
+        try:
+            return listener.bind((str(address), 53))
+        except OSError as problem:
+            if problem.errno != errno.EADDRNOTAVAIL:
+                raise
+        time.sleep(0.02)
+    raise SystemExit(f'The private network does not get the address {address}')
 
 
 def private_network():
@@ -46,7 +60,7 @@ def private_network():
                 place = struct.pack('HH4s8x', socket.AF_INET, 0, address.packed)
                 fcntl.ioctl(v4, SET_ADDRESS, struct.pack('16s16s', f'lo:{number}'.encode(), place))
             listener = socket.socket(socket.AF_INET6 if address.version == 6 else socket.AF_INET, socket.SOCK_DGRAM)
-            listener.bind((str(address), 53))
+            bind(listener, address)
             listeners.append(listener)
     return listeners
 

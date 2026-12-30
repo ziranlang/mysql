@@ -148,6 +148,96 @@ static void nonblocking(void) {
   CHECK(!mysql_close_start(m));
 }
 
+/* The pairs for commands about the server. */
+static void commands(void) {
+  MYSQL *m = test_connection(0), *other = test_connection(0);
+  MYSQL_RES *res = NULL;
+  const char *text = NULL;
+  bool failed = true;
+  int status = -1;
+  unsigned int seconds = 20;
+  CHECK(!mysql_options(m, MYSQL_OPT_NONBLOCK, 0));
+  CHECK(!mysql_options(m, MYSQL_OPT_READ_TIMEOUT, &seconds));
+  CHECK(!mysql_embedded() && mysql_get_socket(m) > 0);
+  FINISH(m, mysql_real_query_start(&status, m, "SELECT 'real'; and no more", 13),
+         mysql_real_query_cont(&status, m, ready));
+  CHECK(!status);
+  show_result(mysql_store_result(m), false);
+  FINISH(m, mysql_send_query_start(&status, m, "SELECT 'sent'", 13),
+         mysql_send_query_cont(&status, m, ready));
+  CHECK(!status);
+  FINISH(m, mysql_read_query_result_start(&failed, m),
+         mysql_read_query_result_cont(&failed, m, ready));
+  CHECK(!failed);
+  show_result(mysql_store_result(m), false);
+
+  int events = mysql_query_start(&status, m, "SELECT SLEEP(0.3)");
+  CHECK(events & MYSQL_WAIT_TIMEOUT);
+  unsigned int left = mysql_get_timeout_value_ms(m);
+  printf("waits %d s, in ms %d\n", mysql_get_timeout_value(m),
+         left > 15000 && left <= 20000);
+  while (events) {
+    events = mysql_query_cont(&status, m, wait_for(m, events));
+  }
+  mysql_free_result(mysql_store_result(m));
+
+  FINISH(m, mysql_set_server_option_start(&status, m, MYSQL_OPTION_MULTI_STATEMENTS_ON),
+         mysql_set_server_option_cont(&status, m, ready));
+  CHECK(!status && !mysql_query(m, "DO 1; DO 2") && !mysql_next_result(m));
+  FINISH(m, mysql_stat_start(&text, m), mysql_stat_cont(&text, m, ready));
+  printf("%.7s\n", shown(text));
+  FINISH(m, mysql_dump_debug_info_start(&status, m),
+         mysql_dump_debug_info_cont(&status, m, ready));
+  printf("debug info %d\n", status);
+  FINISH(m, mysql_refresh_start(&status, m, REFRESH_TABLES),
+         mysql_refresh_cont(&status, m, ready));
+  printf("refresh %d\n", status);
+  FINISH(m, mysql_list_dbs_start(&res, m, "te%"), mysql_list_dbs_cont(&res, m, ready));
+  show_result(res, false);
+  FINISH(m, mysql_list_processes_start(&res, m),
+         mysql_list_processes_cont(&res, m, ready));
+  CHECK(res && mysql_num_rows(res) >= 2);
+  mysql_free_result(res);
+  FINISH(m, mysql_kill_start(&status, m, mysql_thread_id(other)),
+         mysql_kill_cont(&status, m, ready));
+  CHECK(!status);
+  while (!mysql_ping(other)) {
+  }
+  printf("killed: %u\n", mysql_errno(other));
+  mysql_close(other);
+
+  /* A procedure returns a result for each of its queries. */
+  MYSQL_STMT *stmt = mysql_stmt_init(m);
+  const char call[] = "CALL two()";
+  CHECK(!mysql_query(m, "CREATE OR REPLACE PROCEDURE two() BEGIN SELECT 1; "
+                        "SELECT 2 UNION SELECT 3; END"));
+  CHECK(!mysql_stmt_prepare(stmt, call, sizeof call - 1) && !mysql_stmt_execute(stmt));
+  while (!status) {
+    if (mysql_stmt_field_count(stmt)) {
+      CHECK(!mysql_stmt_store_result(stmt));
+      printf("rows %d\n", (int)mysql_stmt_num_rows(stmt));
+      mysql_stmt_free_result(stmt);
+    }
+    FINISH(m, mysql_stmt_next_result_start(&status, stmt),
+           mysql_stmt_next_result_cont(&status, stmt, ready));
+  }
+  printf("results end with %d\n", status);
+  mysql_stmt_close(stmt);
+
+  /* This account may not stop the server. */
+  CHECK(!mysql_change_user(m, "locked", "correct horse", "test"));
+  FINISH(m, mysql_shutdown_start(&status, m, SHUTDOWN_DEFAULT),
+         mysql_shutdown_cont(&status, m, ready));
+  show_error("shutdown", m);
+  CHECK(status);
+
+  /* The answer to a command, as the server sent it. */
+  CHECK(!mysql_send_query(m, "DO 1", 4));
+  printf("packet of %lu bytes\n", mysql_net_read_packet(m));
+  FINISH(m, mysql_close_start(m), mysql_close_cont(m, ready));
+  CHECK(!mysql_close_cont(NULL, 0));
+}
+
 /* Many rows with one command. */
 static void bulk(MYSQL *m) {
   MYSQL_STMT *stmt = mysql_stmt_init(m);
@@ -414,13 +504,16 @@ static void replica(void) {
 }
 
 int main(void) {
+  CHECK(!mysql_library_init(0, NULL, NULL));
   MYSQL *m = test_connection(0);
   information(m);
   bulk(m);
   mysql_close(m);
   connecting();
   nonblocking();
+  commands();
   replica();
+  mysql_library_end();
   printf("done\n");
   return 0;
 }

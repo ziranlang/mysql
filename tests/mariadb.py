@@ -6,6 +6,7 @@ to have it work with the server.
 """
 from contextlib import contextmanager
 import ctypes
+import getpass
 import os
 from pathlib import Path
 import signal
@@ -15,10 +16,10 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from server import fingerprint, free_port, option_files
+from server import fingerprint, free_port, option_files, silent
 
 MODULE = Path(__file__).resolve().parents[1]
-SERVER = Path(os.environ.get('MARIADB_SERVER') or MODULE / 'build/mariadb')
+SERVER = MODULE / 'build/mariadb'
 SETUP = '''CREATE OR REPLACE DATABASE test;
 CREATE TABLE test.shared (n INT);
 CREATE TABLE test.listed (id INT NOT NULL DEFAULT 7, text VARCHAR(9) CHARACTER SET latin1 DEFAULT 'abc');
@@ -29,9 +30,10 @@ CREATE USER parser@'%' IDENTIFIED VIA parsec USING PASSWORD('correct horse');
 CREATE USER cached@'%' IDENTIFIED VIA caching_sha2_password USING PASSWORD('correct horse');
 CREATE USER asked@'%' IDENTIFIED VIA three_attempts USING 'correct horse';
 CREATE USER plain@'%' IDENTIFIED VIA cleartext_plugin_server USING 'correct horse';
+CREATE USER '{account}'@localhost IDENTIFIED VIA unix_socket;
 CREATE DEFINER = tester@localhost PROCEDURE test.pair(IN a INT, INOUT b INT) SELECT a UNION SELECT a * b;
 GRANT ALL ON *.* TO tester@localhost WITH GRANT OPTION;
-GRANT ALL ON test.* TO locked@'%', signer@'%', parser@'%', cached@'%', asked@'%', plain@'%';
+GRANT ALL ON test.* TO locked@'%', signer@'%', parser@'%', cached@'%', asked@'%', plain@'%', '{account}'@localhost;
 '''
 PLUGINS = 'auth_ed25519;dialog_examples.so;auth_test_plugin.so;qa_auth_interface.so'
 
@@ -48,10 +50,10 @@ def end_with(parent):
 def server(*options):
     """Start the server and yield the environment that the test programs read."""
     if not (SERVER / 'bin/mariadbd').is_file():
-        raise SystemExit('There is no MariaDB test server in ' + str(SERVER))
+        raise SystemExit('Get the test servers with python3 -B modules/mysql/tests/download.py')
     own = dict(os.environ, LC_ALL='C', TZ='UTC')
     process = None
-    with TemporaryDirectory(prefix='ma-') as tmp:
+    with TemporaryDirectory(prefix='ma-') as tmp, silent() as quiet:
         folder = Path(tmp)
         data, log = folder / 'data', folder / 'server.err'
         try:
@@ -62,7 +64,7 @@ def server(*options):
                 env=own, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
             if made.returncode:
                 raise RuntimeError('MariaDB did not make its tables: ' + made.stderr[-2000:])
-            (folder / 'setup.sql').write_text(SETUP)
+            (folder / 'setup.sql').write_text(SETUP.format(account=getpass.getuser()))
             (folder / 'rows.txt').write_text('1\tone\n2\ttwo\n3\tthree\n')
             port = free_port()
             settings = dict(basedir=SERVER, datadir=data, plugin_dir=SERVER / 'lib/plugin', log_error=log,
@@ -92,7 +94,8 @@ def server(*options):
             option_files(folder, folder / 's')
             (folder / 'fingerprints.txt').write_text(f'{0:064x}\n{known}\n')
             yield dict(MYSQL_TEST=str(folder / 's'), MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known,
-                       MYSQL_TEST_FILES=str(folder), MYSQL_TEST_LOG=str(log), HOME=str(folder))
+                       MYSQL_TEST_FILES=str(folder), MYSQL_TEST_LOG=str(log), MYSQL_TEST_SILENT=quiet,
+                       MYSQL_TEST_ACCOUNT=getpass.getuser(), HOME=str(folder))
         finally:
             if process:
                 process.kill()

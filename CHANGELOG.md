@@ -2,8 +2,13 @@
 
 ## [Unreleased]
 
-- Connect to MySQL servers on Linux with libmysqlclient 8.4.4: queries, prepared statements, TLS, nonblocking calls, session tracking and client plugins.
-- Send local files, read the binary log, find servers through DNS, and parse options and option files.
+- Connect to MariaDB and MySQL servers with Ziran's own client. It replaces libmysqlclient, which programs no longer need.
+- Sign in with ed25519 and PARSEC, let a server prove itself with the password, and check certificate fingerprints.
+- Add MariaDB's API: nonblocking calls with `_start` and `_cont`, bulk statements, connection texts, field types and binary log events.
+- Report progress and session changes through `zx_mysql_callbacks`, and wait for a connection with `zx_mysql_wait`.
+- Protect a character that a text cuts off when escaping in GB18030.
+- Remove `my_getopt.h`, `my_default.h` and the option parser, which were internal parts of MySQL's library.
+- Send local files, read the binary log, find servers through DNS, and read option files.
 - Read MySQL server metadata, result counters, warnings and pending result status.
 - Select MySQL client character sets and escape strings and identifiers across multibyte boundaries.
 - Own and release buffered MySQL rows and fields, seek cursors and fetch binary data without blocking.

@@ -70,17 +70,29 @@ static inline void zm_disconnect(MYSQL *m) {
 }
 
 /* The connection cannot go on. */
-static inline ZmStatus zm_lost(MYSQL *m, unsigned int code) {
+static inline ZmStatus zm_lost_as(MYSQL *m, unsigned int code, int number) {
   const char *stage = m->link.stage;
   zm_disconnect(m);
-  m->server_status &= ~(unsigned)SERVER_MORE_RESULTS_EXISTS;
+  m->server_status &= ~(unsigned)(SERVER_MORE_RESULTS_EXISTS | SERVER_STATUS_IN_TRANS);
   if (code == 2013 && stage) {
-    zm_fail_as(m, 2055, zm_error_text(2055), stage, 0);
+    zm_fail_as(m, 2055, zm_error_text(2055), stage, number);
     m->error_code = 2013;
   } else {
     zm_fail(m, code);
   }
   return NET_ASYNC_ERROR;
+}
+
+static inline ZmStatus zm_lost(MYSQL *m, unsigned int code) {
+  return zm_lost_as(m, code, 0);
+}
+
+/* The server did not answer in time. */
+static inline ZmStatus zm_late(MYSQL *m) {
+  if (m->link.stage && m->link.connecting == CONNECT_STAGE_READ_GREETING) {
+    m->link.stage = "waiting for initial communication packet";
+  }
+  return zm_lost_as(m, 2013, ETIMEDOUT);
 }
 
 /* Wait until the socket is ready, or tell a quick call for what it has to wait. */
@@ -101,13 +113,10 @@ static inline ZmStatus zm_wait(MYSQL *m, int64_t need) {
       l->paused = true;
       return NET_ASYNC_NOT_READY;
     }
-    return zm_lost(m, 2013);
+    return zm_late(m);
   }
   int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket), events, limit};
-  if (zm_host(ZM_OP_WAIT, at) > 0) {
-    return NET_ASYNC_COMPLETE;
-  }
-  return zm_lost(m, 2013);
+  return zm_host(ZM_OP_WAIT, at) > 0 ? NET_ASYNC_COMPLETE : zm_late(m);
 }
 
 /* ---- reading ---- */

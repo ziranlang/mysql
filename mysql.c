@@ -1,4 +1,4 @@
-#include "mysql.h"
+#include "client/escape.h"
 #include "../bytes/utf8.h"
 #include <stdlib.h>
 #include <zx.h>

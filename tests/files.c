@@ -165,9 +165,23 @@ static void binary_log(void) {
   mysql_close(m);
 }
 
+#ifdef REFERENCE
+/* The library has no header with this function. */
+char *get_tty_password(const char *);
+#endif
+
+static void password(void) {
+  char *typed = get_tty_password("Password: ");
+  printf("typed %s\n", shown(typed));
+#ifndef REFERENCE
+  free(typed);
+#endif
+}
+
 int main(void) {
   local_files();
   binary_log();
+  password();
   mysql_server_end();
   printf("done\n");
   return 0;

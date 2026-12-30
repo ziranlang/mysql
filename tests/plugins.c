@@ -112,6 +112,19 @@ static void sign_in_both_ways(bool later) {
   mysql_close(m);
 }
 
+/* Nothing is needed for this account, because the server knows who opened the socket.
+ */
+static void sign_in_without(void) {
+  MYSQL *m = mysql_init(NULL);
+  const char *user = getenv("MYSQL_TEST_ACCOUNT"), *path = getenv("MYSQL_TEST");
+  if (!mysql_real_connect(m, NULL, user, NULL, "test", 0, path, 0)) {
+    show_error("connect without a plugin", m);
+    exit(1);
+  }
+  show_query(m, "SELECT CURRENT_USER() = USER(), DATABASE()");
+  mysql_close(m);
+}
+
 int main(void) {
   const int type = MYSQL_CLIENT_AUTHENTICATION_PLUGIN;
   MYSQL *m = mysql_init(NULL);
@@ -139,6 +152,7 @@ int main(void) {
     writes = i % 2;
     sign_in_both_ways(i > 1);
   }
+  sign_in_without();
   mysql_server_end();
   printf("done\n");
   return 0;

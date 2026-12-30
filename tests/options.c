@@ -40,6 +40,18 @@ int main(void) {
       mysql_options4(m, MYSQL_OPT_CONNECT_ATTR_ADD, "app", "again")) {
     return 8;
   }
+#ifndef REFERENCE
+  /* A program that needs FIPS mode must not go on without it. */
+  unsigned int mode = 0;
+  if (mysql_options(other, MYSQL_OPT_SSL_FIPS_MODE, &mode)) {
+    return 10;
+  }
+  mode = 1;
+  if (!mysql_options(other, MYSQL_OPT_SSL_FIPS_MODE, &mode) ||
+      mysql_errno(other) != 2054) {
+    return 11;
+  }
+#endif
   mysql_close(m);
   mysql_close(other);
   if (!mysql_init(&storage) || mysql_errno(&storage)) {

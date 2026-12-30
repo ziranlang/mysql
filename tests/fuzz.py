@@ -27,7 +27,7 @@ def build(work):
     host = ['-Dzm_host_call=real_host_call', '-c', MODULE / 'host.c', '-o', work / 'host.o']
     subprocess.run(['clang', *CHECKS, *host], check=True)
     subprocess.run(['clang', *CHECKS, '-fsanitize=address,undefined', '-DRECORD', source, work / 'host.o', '-o',
-                    work / 'record', *LIBRARIES, '-lssl', '-lcrypto', '-lresolv'], check=True)
+                    work / 'record', *LIBRARIES, '-lssl', '-lcrypto'], check=True)
     subprocess.run(['clang', *CHECKS, '-fsanitize=fuzzer,address,undefined', source, '-o', work / 'fuzz', *LIBRARIES],
                    check=True)
 

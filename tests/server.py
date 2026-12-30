@@ -135,6 +135,39 @@ def silent():
         yield str(listener.getsockname()[1])
 
 
+def pump(source, target, delay):
+    """Pass on what SOURCE says, each part after DELAY seconds."""
+    try:
+        while data := source.recv(65536):
+            time.sleep(delay)
+            target.sendall(data)
+        target.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
+@contextmanager
+def slowly(port):
+    """A port that leads to the server on PORT, where questions and answers take a little longer."""
+    def accept():
+        while True:
+            try:
+                client = listener.accept()[0]
+            except OSError:
+                return
+            behind = socket.create_connection(('127.0.0.1', port), 60)
+            behind.settimeout(None)
+            for source, target, delay in ((client, behind, 0.002), (behind, client, 0.02)):
+                threading.Thread(target=pump, args=(source, target, delay), daemon=True).start()
+
+    with socket.create_server(('127.0.0.1', 0)) as listener:
+        threading.Thread(target=accept, daemon=True).start()
+        try:
+            yield str(listener.getsockname()[1])
+        finally:
+            listener.shutdown(socket.SHUT_RDWR)
+
+
 def fingerprint(port):
     """The SHA-256 fingerprint of the certificate that the server on this port shows."""
     context = ssl._create_unverified_context()

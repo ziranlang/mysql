@@ -16,7 +16,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
-from server import fingerprint, free_port, local_files, option_files, silent
+from server import fingerprint, free_port, local_files, option_files, silent, slowly
 
 MODULE = Path(__file__).resolve().parents[1]
 SERVER = MODULE / 'build/mariadb'
@@ -33,7 +33,8 @@ CREATE USER plain@'%' IDENTIFIED VIA cleartext_plugin_server USING 'correct hors
 CREATE USER '{account}'@localhost IDENTIFIED VIA unix_socket;
 CREATE DEFINER = tester@localhost PROCEDURE test.pair(IN a INT, INOUT b INT) SELECT a UNION SELECT a * b;
 GRANT ALL ON *.* TO tester@localhost WITH GRANT OPTION;
-GRANT ALL ON test.* TO locked@'%', signer@'%', parser@'%', cached@'%', asked@'%', plain@'%', '{account}'@localhost;
+GRANT ALL ON *.* TO parser@'%';
+GRANT ALL ON test.* TO locked@'%', signer@'%', cached@'%', asked@'%', plain@'%', '{account}'@localhost;
 '''
 PLUGINS = 'auth_ed25519;dialog_examples.so;auth_test_plugin.so;qa_auth_interface.so'
 
@@ -93,9 +94,10 @@ def server(*options):
             known = fingerprint(port)
             option_files(folder, folder / 's')
             (folder / 'fingerprints.txt').write_text(f'{0:064x}\n{known}\n')
-            yield dict(MYSQL_TEST=str(folder / 's'), MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known,
-                       MYSQL_TEST_FILES=str(folder), MYSQL_TEST_LOG=str(log), MYSQL_TEST_SILENT=quiet,
-                       MYSQL_TEST_ACCOUNT=getpass.getuser(), HOME=str(folder))
+            with slowly(port) as slow:
+                yield dict(MYSQL_TEST=str(folder / 's'), MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known,
+                           MYSQL_TEST_FILES=str(folder), MYSQL_TEST_LOG=str(log), MYSQL_TEST_SILENT=quiet,
+                           MYSQL_TEST_SLOW=slow, MYSQL_TEST_ACCOUNT=getpass.getuser(), HOME=str(folder))
         finally:
             if process:
                 process.kill()

@@ -15,6 +15,14 @@ static int wait_for(MYSQL *m, int events) {
     events = next;                                                                     \
   }
 
+/* Finish a call that cannot end at once, and check that it had to wait. */
+#define WAITED(m, first, next)                                                         \
+  do {                                                                                 \
+    int before = waits;                                                                \
+    FINISH(m, first, next);                                                            \
+    CHECK(waits > before);                                                             \
+  } while (0)
+
 static void run(MYSQL *m, const char *sql) {
   int failed = -1;
   FINISH(m, mysql_query_start(&failed, m, sql), mysql_query_cont(&failed, m, ready));
@@ -22,6 +30,14 @@ static void run(MYSQL *m, const char *sql) {
     show_error(sql, m);
     exit(1);
   }
+}
+
+/* Connect in a way that makes the client wait for every answer. */
+static MYSQL *slow_connection(unsigned long flags) {
+  MYSQL *m = mysql_init(NULL);
+  CHECK(mysql_real_connect(m, "127.0.0.1", "parser", "correct horse", "test",
+                           (unsigned)atoi(getenv("MYSQL_TEST_SLOW")), NULL, flags));
+  return m;
 }
 
 static void nonblocking(void) {
@@ -33,9 +49,9 @@ static void nonblocking(void) {
   CHECK(!mysql_options(m, MYSQL_OPT_NONBLOCK, 0));
   unsigned int seconds = 20;
   CHECK(!mysql_options(m, MYSQL_OPT_READ_TIMEOUT, &seconds));
-  FINISH(m,
+  WAITED(m,
          mysql_real_connect_start(&connected, m, "127.0.0.1", "parser", "correct horse",
-                                  "test", (unsigned)atoi(getenv("MYSQL_TEST_PORT")),
+                                  "test", (unsigned)atoi(getenv("MYSQL_TEST_SLOW")),
                                   NULL, CLIENT_MULTI_STATEMENTS),
          mysql_real_connect_cont(&connected, m, ready));
   if (connected != m) {
@@ -73,22 +89,22 @@ static void nonblocking(void) {
   in[0].buffer_type = MYSQL_TYPE_LONG;
   in[0].buffer = &id;
   in[1].buffer_type = MYSQL_TYPE_STRING;
-  FINISH(m, mysql_stmt_prepare_start(&status, stmt, insert, sizeof insert - 1),
+  WAITED(m, mysql_stmt_prepare_start(&status, stmt, insert, sizeof insert - 1),
          mysql_stmt_prepare_cont(&status, stmt, ready));
   CHECK(!status && !mysql_stmt_bind_param(stmt, in));
   FINISH(m, mysql_stmt_send_long_data_start(&failed, stmt, 1, "seven", 5),
          mysql_stmt_send_long_data_cont(&failed, stmt, ready));
   CHECK(!failed);
-  FINISH(m, mysql_stmt_execute_start(&status, stmt),
+  WAITED(m, mysql_stmt_execute_start(&status, stmt),
          mysql_stmt_execute_cont(&status, stmt, ready));
   CHECK(!status);
-  FINISH(m, mysql_stmt_reset_start(&failed, stmt),
+  WAITED(m, mysql_stmt_reset_start(&failed, stmt),
          mysql_stmt_reset_cont(&failed, stmt, ready));
   CHECK(!failed);
   const char select[] = "SELECT id, name FROM pairs";
-  FINISH(m, mysql_stmt_prepare_start(&status, stmt, select, sizeof select - 1),
+  WAITED(m, mysql_stmt_prepare_start(&status, stmt, select, sizeof select - 1),
          mysql_stmt_prepare_cont(&status, stmt, ready));
-  FINISH(m, mysql_stmt_execute_start(&status, stmt),
+  WAITED(m, mysql_stmt_execute_start(&status, stmt),
          mysql_stmt_execute_cont(&status, stmt, ready));
   memcpy(out, in, sizeof out);
   out[1].buffer = name;
@@ -107,30 +123,30 @@ static void nonblocking(void) {
          mysql_stmt_close_cont(&failed, stmt, ready));
   CHECK(!failed);
 
-  FINISH(m, mysql_ping_start(&status, m), mysql_ping_cont(&status, m, ready));
+  WAITED(m, mysql_ping_start(&status, m), mysql_ping_cont(&status, m, ready));
   CHECK(!status);
-  FINISH(m, mysql_select_db_start(&status, m, "information_schema"),
+  WAITED(m, mysql_select_db_start(&status, m, "information_schema"),
          mysql_select_db_cont(&status, m, ready));
   CHECK(!status);
-  FINISH(m, mysql_list_tables_start(&res, m, "SCHEMATA"),
+  WAITED(m, mysql_list_tables_start(&res, m, "SCHEMATA"),
          mysql_list_tables_cont(&res, m, ready));
   show_result(res, false);
-  FINISH(m, mysql_list_fields_start(&res, m, "SCHEMATA", "SCH%"),
+  WAITED(m, mysql_list_fields_start(&res, m, "SCHEMATA", "SCH%"),
          mysql_list_fields_cont(&res, m, ready));
   CHECK(res);
   printf("fields %u, first %s\n", mysql_num_fields(res), mysql_fetch_field(res)->name);
   mysql_free_result(res);
-  FINISH(m, mysql_set_character_set_start(&status, m, "latin1"),
+  WAITED(m, mysql_set_character_set_start(&status, m, "latin1"),
          mysql_set_character_set_cont(&status, m, ready));
   CHECK(!status && !strcmp(mysql_character_set_name(m), "latin1"));
-  FINISH(m, mysql_autocommit_start(&failed, m, false),
+  WAITED(m, mysql_autocommit_start(&failed, m, false),
          mysql_autocommit_cont(&failed, m, ready));
   CHECK(!failed);
-  FINISH(m, mysql_commit_start(&failed, m), mysql_commit_cont(&failed, m, ready));
+  WAITED(m, mysql_commit_start(&failed, m), mysql_commit_cont(&failed, m, ready));
   CHECK(!failed);
-  FINISH(m, mysql_rollback_start(&failed, m), mysql_rollback_cont(&failed, m, ready));
+  WAITED(m, mysql_rollback_start(&failed, m), mysql_rollback_cont(&failed, m, ready));
   CHECK(!failed);
-  FINISH(m, mysql_change_user_start(&failed, m, "signer", "correct horse", "test"),
+  WAITED(m, mysql_change_user_start(&failed, m, "signer", "correct horse", "test"),
          mysql_change_user_cont(&failed, m, ready));
   CHECK(!failed);
   run(m, "SELECT CURRENT_USER(), @@autocommit");
@@ -147,14 +163,6 @@ static void nonblocking(void) {
   printf("waited %d\n", waits > 10);
   CHECK(!mysql_close_start(m));
 }
-
-/* Finish a call that cannot end at once, and check that it had to wait. */
-#define WAITED(m, first, next)                                                         \
-  do {                                                                                 \
-    int before = waits;                                                                \
-    FINISH(m, first, next);                                                            \
-    CHECK(waits > before);                                                             \
-  } while (0)
 
 /* Rows that the server sends one at a time, because each fills its buffer. */
 #define SLOWLY "SELECT seq, SLEEP(0.2), REPEAT('x', 40000) FROM seq_1_to_4"
@@ -257,7 +265,7 @@ static void slow_statements(MYSQL *m) {
 
 /* The pairs for commands about the server. */
 static void commands(void) {
-  MYSQL *m = test_connection(0), *other = test_connection(0);
+  MYSQL *m = slow_connection(0), *other = test_connection(0);
   MYSQL_RES *res = NULL;
   const char *text = NULL;
   bool failed = true;
@@ -266,14 +274,14 @@ static void commands(void) {
   CHECK(!mysql_options(m, MYSQL_OPT_NONBLOCK, 0));
   CHECK(!mysql_options(m, MYSQL_OPT_READ_TIMEOUT, &seconds));
   CHECK(!mysql_embedded() && mysql_get_socket(m) > 0);
-  FINISH(m, mysql_real_query_start(&status, m, "SELECT 'real'; and no more", 13),
+  WAITED(m, mysql_real_query_start(&status, m, "SELECT 'real'; and no more", 13),
          mysql_real_query_cont(&status, m, ready));
   CHECK(!status);
   show_result(mysql_store_result(m), false);
   FINISH(m, mysql_send_query_start(&status, m, "SELECT 'sent'", 13),
          mysql_send_query_cont(&status, m, ready));
   CHECK(!status);
-  FINISH(m, mysql_read_query_result_start(&failed, m),
+  WAITED(m, mysql_read_query_result_start(&failed, m),
          mysql_read_query_result_cont(&failed, m, ready));
   CHECK(!failed);
   show_result(mysql_store_result(m), false);
@@ -288,24 +296,24 @@ static void commands(void) {
   }
   mysql_free_result(mysql_store_result(m));
 
-  FINISH(m, mysql_set_server_option_start(&status, m, MYSQL_OPTION_MULTI_STATEMENTS_ON),
+  WAITED(m, mysql_set_server_option_start(&status, m, MYSQL_OPTION_MULTI_STATEMENTS_ON),
          mysql_set_server_option_cont(&status, m, ready));
   CHECK(!status && !mysql_query(m, "DO 1; DO 2") && !mysql_next_result(m));
-  FINISH(m, mysql_stat_start(&text, m), mysql_stat_cont(&text, m, ready));
+  WAITED(m, mysql_stat_start(&text, m), mysql_stat_cont(&text, m, ready));
   printf("%.7s\n", shown(text));
-  FINISH(m, mysql_dump_debug_info_start(&status, m),
+  WAITED(m, mysql_dump_debug_info_start(&status, m),
          mysql_dump_debug_info_cont(&status, m, ready));
   printf("debug info %d\n", status);
-  FINISH(m, mysql_refresh_start(&status, m, REFRESH_TABLES),
+  WAITED(m, mysql_refresh_start(&status, m, REFRESH_TABLES),
          mysql_refresh_cont(&status, m, ready));
   printf("refresh %d\n", status);
-  FINISH(m, mysql_list_dbs_start(&res, m, "te%"), mysql_list_dbs_cont(&res, m, ready));
+  WAITED(m, mysql_list_dbs_start(&res, m, "te%"), mysql_list_dbs_cont(&res, m, ready));
   show_result(res, false);
-  FINISH(m, mysql_list_processes_start(&res, m),
+  WAITED(m, mysql_list_processes_start(&res, m),
          mysql_list_processes_cont(&res, m, ready));
   CHECK(res && mysql_num_rows(res) >= 2);
   mysql_free_result(res);
-  FINISH(m, mysql_kill_start(&status, m, mysql_thread_id(other)),
+  WAITED(m, mysql_kill_start(&status, m, mysql_thread_id(other)),
          mysql_kill_cont(&status, m, ready));
   CHECK(!status);
   while (!mysql_ping(other)) {
@@ -333,7 +341,7 @@ static void commands(void) {
 
   /* This account may not stop the server. */
   CHECK(!mysql_change_user(m, "locked", "correct horse", "test"));
-  FINISH(m, mysql_shutdown_start(&status, m, SHUTDOWN_DEFAULT),
+  WAITED(m, mysql_shutdown_start(&status, m, SHUTDOWN_DEFAULT),
          mysql_shutdown_cont(&status, m, ready));
   show_error("shutdown", m);
   CHECK(status);
@@ -622,11 +630,11 @@ int main(void) {
   mysql_close(m);
   connecting();
   nonblocking();
-  m = test_connection(CLIENT_MULTI_STATEMENTS);
+  m = slow_connection(CLIENT_MULTI_STATEMENTS);
   slow_results(m);
   mysql_close(m);
   /* The server keeps a large buffer after a large query, and then sends rows late. */
-  m = test_connection(0);
+  m = slow_connection(0);
   slow_statements(m);
   mysql_close(m);
   commands();

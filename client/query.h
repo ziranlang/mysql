@@ -14,10 +14,27 @@ typedef struct ZmRow {
 
 typedef ZmRow *MYSQL_ROW_OFFSET;
 
+/* The columns of a statement, which its results share. */
+typedef struct {
+  int uses;
+  unsigned int count;
+  MYSQL_FIELD *fields;
+  ZmPool pool;
+} ZmColumns;
+
+static inline void zm_columns_free(ZmColumns **own) {
+  if (*own && !--(*own)->uses) {
+    zm_pool_free(&(*own)->pool);
+    free(*own);
+  }
+  *own = NULL;
+}
+
 struct MYSQL_RES {
   /* The connection that still has rows of this result, or NULL. */
   MYSQL *client;
   ZmPool pool;
+  ZmColumns *shared;
   MYSQL_FIELD *fields;
   unsigned int count, field_at;
   bool ended;
@@ -77,9 +94,11 @@ static inline void zm_file_problem(MYSQL *m, ZmFile *f, int code) {
     f->failed = m->infile.error(f->custom, f->problem, sizeof f->problem);
     return;
   }
+  char *reason = zm_about_error(code);
   f->failed = 2;
   snprintf(f->problem, sizeof f->problem, "File '%.300s' not found (OS errno %d - %s)",
-           f->name, code, strerror(code));
+           f->name, code, reason ? reason : "");
+  free(reason);
 }
 
 static inline ZmStatus zm_file_open(MYSQL *m) {
@@ -372,7 +391,7 @@ static inline void zm_put_query(MYSQL *m, const ZmAttributes *a, const char *sql
     zm_put_length(b, a ? a->count : 0);
     zm_put_length(b, 1);
     if (a) {
-      zm_put_parameters(b, NULL, 0, a, true);
+      zm_put_parameters(b, NULL, NULL, 0, a, true);
     }
   }
   if (size <= SIZE_MAX / 2) {
@@ -405,7 +424,7 @@ static inline ZmStatus zm_query(MYSQL *m, const char *sql, unsigned long size) {
 }
 
 static inline int mysql_send_query(MYSQL *m, const char *sql, unsigned long size) {
-  m->link.quick = false;
+  zm_block(m);
   return zm_send_query(m, sql, size) != NET_ASYNC_COMPLETE;
 }
 
@@ -416,7 +435,7 @@ mysql_send_query_nonblocking(MYSQL *m, const char *sql, unsigned long size) {
 }
 
 static inline bool mysql_read_query_result(MYSQL *m) {
-  m->link.quick = false;
+  zm_block(m);
   if (m->link.state != ZM_SENT) {
     return zm_fail(m, 2014);
   }
@@ -424,7 +443,7 @@ static inline bool mysql_read_query_result(MYSQL *m) {
 }
 
 static inline int mysql_real_query(MYSQL *m, const char *sql, unsigned long size) {
-  m->link.quick = false;
+  zm_block(m);
   return zm_query(m, sql, size) != NET_ASYNC_COMPLETE;
 }
 
@@ -484,6 +503,20 @@ static inline MYSQL_RES *zm_take_result(MYSQL *m) {
   return res;
 }
 
+/* Give the columns that the connection read to a statement. */
+static inline ZmColumns *zm_take_columns(MYSQL *m) {
+  ZmColumns *c = calloc(1, sizeof *c);
+  if (c) {
+    c->uses = 1;
+    c->count = (unsigned int)m->columns;
+    c->fields = m->fields;
+    c->pool = m->pool;
+    m->pool.blocks = NULL;
+    zm_forget_fields(m);
+  }
+  return c;
+}
+
 /* The rows of a result ended, or cannot be read. */
 static inline void zm_end_rows(MYSQL *m) {
   if (m->result) {
@@ -491,6 +524,7 @@ static inline void zm_end_rows(MYSQL *m) {
     m->result->ended = true;
     m->result = NULL;
   }
+  m->reading = NULL;
   m->link.state = ZM_IDLE;
 }
 
@@ -563,6 +597,7 @@ static inline void zm_add_row(MYSQL_RES *res, ZmRow *row) {
 
 static inline void zm_free_result(MYSQL_RES *res) {
   zm_drop(&res->bytes);
+  zm_columns_free(&res->shared);
   zm_pool_free(&res->pool);
   free(res);
 }
@@ -621,7 +656,7 @@ static inline enum net_async_status mysql_store_result_nonblocking(MYSQL *m,
 
 static inline MYSQL_RES *mysql_store_result(MYSQL *m) {
   MYSQL_RES *res;
-  m->link.quick = false;
+  zm_block(m);
   if (!m->loading) {
     if (!m->field_count && m->link.state == ZM_IDLE) {
       return NULL;
@@ -637,8 +672,12 @@ static inline MYSQL_RES *mysql_store_result(MYSQL *m) {
     }
   }
   res = m->loading;
+  ZmStatus status = zm_read_rows(m, res);
+  if (status == NET_ASYNC_NOT_READY) {
+    return NULL;
+  }
   m->loading = NULL;
-  if (zm_read_rows(m, res) != NET_ASYNC_COMPLETE) {
+  if (status != NET_ASYNC_COMPLETE) {
     zm_free_result(res);
     return NULL;
   }
@@ -726,7 +765,7 @@ static inline MYSQL_ROW mysql_fetch_row(MYSQL_RES *res) {
     return NULL;
   }
   if (res->client) {
-    res->client->link.quick = false;
+    zm_block(res->client);
     zm_next_row(res);
   } else {
     res->row = res->next;
@@ -762,8 +801,10 @@ static inline unsigned long *mysql_fetch_lengths(MYSQL_RES *res) {
 static inline void mysql_free_result(MYSQL_RES *res) {
   if (res) {
     if (res->client) {
-      res->client->link.quick = false;
-      zm_skip_rows(res->client);
+      zm_block(res->client);
+      if (zm_skip_rows(res->client) == NET_ASYNC_NOT_READY) {
+        return;
+      }
     }
     zm_free_result(res);
   }
@@ -799,7 +840,7 @@ static inline ZmStatus zm_next_result(MYSQL *m) {
 }
 
 static inline int mysql_next_result(MYSQL *m) {
-  m->link.quick = false;
+  zm_block(m);
   ZmStatus status = zm_next_result(m);
   return status == NET_ASYNC_COMPLETE                   ? 0
          : status == NET_ASYNC_COMPLETE_NO_MORE_RESULTS ? -1
@@ -833,24 +874,30 @@ static inline ZmStatus zm_skip_results(MYSQL *m) {
 
 /* ---- the columns of a table ---- */
 
-static inline MYSQL_RES *mysql_list_fields(MYSQL *m, const char *table,
-                                           const char *wild) {
+/* Ask for the columns, and begin a result for them. */
+static inline ZmStatus zm_ask_fields(MYSQL *m, const char *table, const char *wild) {
   ZmBuffer data = {0};
-  MYSQL_RES *res = calloc(1, sizeof *res);
-  m->link.quick = false;
   zm_put_text(&data, table);
   zm_put(&data, wild, wild ? strlen(wild) : 0);
-  if (!res || data.failed) {
+  if (data.failed) {
     zm_drop(&data);
-    free(res);
-    zm_fail(m, 2008);
-    return NULL;
+    return zm_refuse(m, 2008);
   }
   ZmStatus status = zm_ask(m, 4, data.data, data.size);
   zm_drop(&data);
   if (status == NET_ASYNC_COMPLETE) {
     zm_forget_fields(m);
+    m->loading = calloc(1, sizeof *m->loading);
+    status = m->loading ? status : zm_lost(m, 2008);
   }
+  return status;
+}
+
+static inline MYSQL_RES *mysql_list_fields(MYSQL *m, const char *table,
+                                           const char *wild) {
+  zm_block(m);
+  ZmStatus status = m->loading ? zm_reply(m) : zm_ask_fields(m, table, wild);
+  MYSQL_RES *res = m->loading;
   while (status == NET_ASYNC_COMPLETE && !zm_is_end(m)) {
     /* The number of columns is not known before their end. */
     if (res->count % 64 == 0) {
@@ -867,9 +914,13 @@ static inline MYSQL_RES *mysql_list_fields(MYSQL *m, const char *table,
     }
     status = zm_reply(m);
   }
+  if (status == NET_ASYNC_NOT_READY) {
+    return NULL;
+  }
   if (status == NET_ASYNC_COMPLETE) {
     status = zm_finish(m, true);
   }
+  m->loading = NULL;
   if (status != NET_ASYNC_COMPLETE) {
     zm_forget_fields(m);
     free(res);
@@ -905,7 +956,8 @@ static inline MYSQL_RES *zm_show(MYSQL *m, const char *what, const char *wild) {
     }
     strcpy(to, "'");
   }
-  int failed = mysql_query(m, sql);
+  /* The query is done if this goes on with reading its rows. */
+  int failed = m->loading ? 0 : mysql_query(m, sql);
   free(sql);
   return failed ? NULL : mysql_store_result(m);
 }
@@ -967,12 +1019,17 @@ static inline int mysql_refresh(MYSQL *m, unsigned int options) {
 
   int failed = 0;
   for (size_t i = 0; i < sizeof all / sizeof *all && !failed; i++) {
-    if (options & all[i].option) {
+    if (options & all[i].option & ~m->call.done) {
       failed =
           mysql_query(m, m->mariadb && all[i].mariadb ? all[i].mariadb : all[i].mysql);
-      options &= ~all[i].option;
+      m->call.done |= failed ? 0 : all[i].option;
     }
   }
+  if (failed && m->link.paused) {
+    return failed;
+  }
+  options &= ~m->call.done;
+  m->call.done = 0;
   return failed ? failed : options ? zm_fail(m, 2054) : 0;
 }
 
@@ -999,7 +1056,7 @@ static inline int mysql_set_character_set(MYSQL *m, const char *name) {
 /* ---- commands of the protocol ---- */
 
 static inline int mysql_select_db(MYSQL *m, const char *db) {
-  m->link.quick = false;
+  zm_block(m);
   if (zm_tell(m, 2, db, strlen(db)) != NET_ASYNC_COMPLETE) {
     return 1;
   }
@@ -1009,17 +1066,17 @@ static inline int mysql_select_db(MYSQL *m, const char *db) {
 static inline int mysql_set_server_option(MYSQL *m, enum enum_mysql_set_option option) {
   unsigned char data[2];
   zm_store(data, (uint64_t)option, 2);
-  m->link.quick = false;
+  zm_block(m);
   return zm_tell(m, 0x1b, data, 2) != NET_ASYNC_COMPLETE;
 }
 
 static inline int mysql_dump_debug_info(MYSQL *m) {
-  m->link.quick = false;
+  zm_block(m);
   return zm_tell(m, 13, NULL, 0) != NET_ASYNC_COMPLETE;
 }
 
 static inline const char *mysql_stat(MYSQL *m) {
-  m->link.quick = false;
+  zm_block(m);
   if (zm_ask(m, 9, NULL, 0) != NET_ASYNC_COMPLETE) {
     return m->error_text;
   }

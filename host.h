@@ -17,6 +17,7 @@ enum { ZM_SLOTS = 8 };
   X(HANDSHAKE, handshake) /* handle */                                                 \
   X(PEER, peer)           /* handle, a ZM_PEER, name, returns text or bytes, size */   \
   X(PROBLEM, problem)     /* handle, returns the number, text */                       \
+  X(STOP, stop)           /* handle, whose socket ends for both sides */               \
   X(CLOSE, close)         /* handle */                                                 \
   X(ENCRYPT, encrypt)     /* PEM key, data, size, returns bytes, size */               \
   X(FILE_OPEN, file_open) /* handle, path, its folder or 0, returns 0 or errno */      \
@@ -25,7 +26,7 @@ enum { ZM_SLOTS = 8 };
   X(FOLDER, folder)     /* path, returns the names of its files */                     \
   X(SERVICE, service)   /* DNS name, returns lines of priority, weight, port, host */  \
   X(PASSWORD, password) /* question, returns the text */                               \
-  X(ABOUT, about)       /* a ZM_ABOUT, returns text */                                 \
+  X(ABOUT, about)       /* a ZM_ABOUT, number of an error, returns text */             \
   X(CLOCK, clock)       /* returns milliseconds */
 
 #define ZM_OPERATION_ID(name, function) ZM_OP_##name,
@@ -59,5 +60,11 @@ enum {
   ZM_PEER_DESCRIPTOR
 };
 
-enum { ZM_ABOUT_USER = 1, ZM_ABOUT_HOST, ZM_ABOUT_HOME, ZM_ABOUT_PROCESS };
+enum {
+  ZM_ABOUT_USER = 1,
+  ZM_ABOUT_HOST,
+  ZM_ABOUT_HOME,
+  ZM_ABOUT_PROCESS,
+  ZM_ABOUT_ERROR
+};
 #endif

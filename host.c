@@ -717,6 +717,12 @@ static void op_problem(int64_t *at) {
   at[1] = host_copy_text(s ? s->problem : strerror(ENOMEM));
 }
 
+/* Every operation on the socket fails from now on, also one in another thread. */
+static void op_stop(int64_t *at) {
+  Socket *s = socket_at(at);
+  at[0] = s ? shutdown(s->fd, SHUT_RDWR) : ZM_FAILED;
+}
+
 static void op_close(int64_t *at) {
   Socket *s = socket_at(at);
   if (s && s->ssl) {
@@ -927,6 +933,9 @@ static void op_about(int64_t *at) {
   case ZM_ABOUT_PROCESS:
     snprintf(text, sizeof text, "%ld", (long)getpid());
     found = text;
+    break;
+  case ZM_ABOUT_ERROR:
+    found = strerror((int)at[1]);
     break;
   }
   at[0] = host_copy_text(found);

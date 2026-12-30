@@ -65,7 +65,8 @@ static inline void zm_disconnect(MYSQL *m) {
   l->packet = zm_reader("", 0);
   l->state = ZM_IDLE;
   l->at_command = l->at_query = l->at_result = l->at_fields = l->at_file = 0;
-  l->at_drop = 0;
+  l->at_drop = l->at_stmt = l->at_cursor = 0;
+  l->again = false;
 }
 
 /* The connection cannot go on. */
@@ -97,6 +98,7 @@ static inline ZmStatus zm_wait(MYSQL *m, int64_t need) {
     l->wanted = events;
     l->patience = limit;
     if (!l->expired && limit) {
+      l->paused = true;
       return NET_ASYNC_NOT_READY;
     }
     return zm_lost(m, 2013);
@@ -203,6 +205,10 @@ static inline size_t zm_largest(const MYSQL *m) {
 /* Read one packet. It lasts until the next one is read. */
 static inline ZmStatus zm_receive(MYSQL *m) {
   ZmLink *l = &m->link;
+  if (l->again) {
+    l->again = false;
+    return NET_ASYNC_COMPLETE;
+  }
   for (;;) {
     size_t have = l->in.size - l->from;
     unsigned char *start = l->in.data + l->from;
@@ -516,6 +522,13 @@ static inline void zm_read_changes(MYSQL *m, ZmReader *all) {
       /* A byte tells how the identifiers are written. There is only one way. */
       zm_int(&r, 1);
       data = zm_bytes(&r, &length);
+      if (data) {
+        zm_add_change(m, type, data, length);
+      }
+      break;
+    case SESSION_TRACK_STATE_CHANGE:
+      /* The value is "1". MariaDB sends it with one length, MySQL with two. */
+      data = size == 1 ? zm_take(&r, length = 1) : zm_bytes(&r, &length);
       if (data) {
         zm_add_change(m, type, data, length);
       }

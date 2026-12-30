@@ -22,6 +22,8 @@ enum {
 
 /* What the client needs to connect, now and again. */
 typedef struct ZmLogin {
+  /* The login of the connection while this one changes the user. */
+  struct ZmLogin *before;
   char *host, *user, *password, *db, *socket;
   unsigned int port;
   unsigned long flags;
@@ -49,6 +51,7 @@ typedef struct ZmLogin {
 
 static inline void zm_login_free(ZmLogin *g) {
   if (g) {
+    zm_login_free(g->before);
     free(g->host);
     free(g->user);
     zm_forget(&g->password);
@@ -779,6 +782,22 @@ static inline ZmStatus zm_judge(MYSQL *m) {
   return status;
 }
 
+static inline ZmStatus zm_handshake(MYSQL *m) {
+  for (;;) {
+    int64_t at[ZM_SLOTS] = {ZM_AT(&m->link.socket)};
+    if (!zm_host(ZM_OP_HANDSHAKE, at)) {
+      return NET_ASYNC_COMPLETE;
+    }
+    if (at[0] == ZM_FAILED) {
+      return zm_tls_problem(m);
+    }
+    ZmStatus status = zm_wait(m, at[0]);
+    if (status != NET_ASYNC_COMPLETE) {
+      return status;
+    }
+  }
+}
+
 static inline ZmStatus zm_encrypt(MYSQL *m) {
   ZmLink *l = &m->link;
   ZmLogin *g = m->login;
@@ -789,7 +808,7 @@ static inline ZmStatus zm_encrypt(MYSQL *m) {
   ZM_STEP(l->at_secure, zm_send(m));
   if (l->in.size != l->from) {
     /* Somebody put bytes in front of the encrypted ones. */
-    return zm_lost(m, 2027);
+    ZM_LEAVE(l->at_secure, zm_lost(m, 2027));
   }
   memset(&s, 0, sizeof s);
   const char *name = zm_text_of(m, MYSQL_OPT_TLS_SNI_SERVERNAME);
@@ -811,17 +830,7 @@ static inline ZmStatus zm_encrypt(MYSQL *m) {
     return zm_tls_problem(m);
   }
   l->secure = true;
-  for (;;) {
-    int64_t next[ZM_SLOTS] = {ZM_AT(&l->socket)};
-    if (!zm_host(ZM_OP_HANDSHAKE, next)) {
-      break;
-    }
-    if (next[0] == ZM_FAILED) {
-      l->at_secure = 0;
-      return zm_tls_problem(m);
-    }
-    ZM_STEP(l->at_secure, zm_wait(m, next[0]));
-  }
+  ZM_STEP(l->at_secure, zm_handshake(m));
   ZM_END(l->at_secure);
 }
 

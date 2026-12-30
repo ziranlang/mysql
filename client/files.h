@@ -33,6 +33,12 @@ static inline char *zm_about(int what) {
   return ZM_POINTER(char *, zm_host(ZM_OP_ABOUT, at));
 }
 
+/* The computer's text for the number of an error. The caller frees it. */
+static inline char *zm_about_error(int number) {
+  int64_t at[ZM_SLOTS] = {ZM_ABOUT_ERROR, number};
+  return ZM_POINTER(char *, zm_host(ZM_OP_ABOUT, at));
+}
+
 /* ---- option files ---- */
 
 typedef struct {
@@ -267,6 +273,29 @@ static inline int zm_option_file(MYSQL *m, const char *path, int depth) {
     }
   }
   zm_drop(&file);
+  return failed;
+}
+
+/* Read options like "host=example.org;user=reader". */
+static inline int zm_connection_string(MYSQL *m, const char *text) {
+  int failed = 0;
+  while (*text && !failed) {
+    size_t size = strcspn(text, ";");
+    char *name = zm_copy(text, size), *value = name ? strchr(name, '=') : NULL;
+    text += size + (text[size] == ';');
+    if (!name) {
+      return zm_fail(m, 2008);
+    }
+    if (value) {
+      *value++ = 0;
+    }
+    for (char *c = name; *c; c++) {
+      *c = *c == '_' ? '-' : *c;
+    }
+    failed = *name ? zm_named_option(m, name, value) : 0;
+    zm_wipe(name, size);
+    free(name);
+  }
   return failed;
 }
 

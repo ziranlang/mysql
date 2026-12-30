@@ -139,6 +139,12 @@ static inline bool zm_can_send(int type) {
          zm_fixed_size(type) || zm_is_text(type);
 }
 
+/* The types that the servers take for a parameter. */
+static inline bool zm_is_parameter(int type) {
+  return zm_can_send(type) && type != MYSQL_TYPE_ENUM && type != MYSQL_TYPE_SET &&
+         type != MYSQL_TYPE_GEOMETRY && type != MYSQL_TYPE_BIT;
+}
+
 /* Write a value that is not NULL. Texts have SIZE bytes. */
 static inline void zm_put_value(ZmBuffer *b, int type, const void *data,
                                 unsigned long size) {
@@ -218,11 +224,11 @@ static inline ZmAttributes *zm_attributes_new(unsigned int count,
   return a;
 }
 
-/* Write the null bits, the types with names, and the values. FIRST parameters have no
- * name. */
+/* Write the null bits, the types with names, and the values. The first COUNT ones have
+ * no name. The server has the values already that are SENT. */
 static inline void zm_put_parameters(ZmBuffer *b, const MYSQL_BIND *first,
-                                     unsigned int count, const ZmAttributes *a,
-                                     bool named) {
+                                     const bool *sent, unsigned int count,
+                                     const ZmAttributes *a, bool named) {
   unsigned int all = count + (a ? a->count : 0);
   size_t bits = b->size;
   zm_put_zeros(b, (all + 7) / 8);
@@ -237,6 +243,9 @@ static inline void zm_put_parameters(ZmBuffer *b, const MYSQL_BIND *first,
   }
   for (unsigned int i = 0; i < all; i++) {
     const MYSQL_BIND *bind = i < count ? &first[i] : &a->binds[i - count];
+    if (i < count && sent[i]) {
+      continue;
+    }
     if (!zm_is_null(bind)) {
       zm_put_value(b, bind->buffer_type, bind->buffer, zm_size(bind));
     } else if (!b->failed) {
@@ -252,7 +261,7 @@ static inline bool mysql_bind_param(MYSQL *m, unsigned int count, MYSQL_BIND *bi
     return false;
   }
   for (unsigned int i = 0; i < count; i++) {
-    if (!zm_can_send(binds[i].buffer_type)) {
+    if (!zm_is_parameter(binds[i].buffer_type)) {
       zm_fail_as(m, 2036, zm_error_text(2036), binds[i].buffer_type, i);
       return true;
     }

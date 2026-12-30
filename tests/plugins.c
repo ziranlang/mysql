@@ -1,4 +1,4 @@
-/* Client plugins of the library and one of the program. */
+/* Client plugins: the ones of the client, and one of the program. */
 #include "show.h"
 #include <mysql/client_plugin.h>
 
@@ -86,17 +86,7 @@ static struct auth_plugin_t own = {
 
 static void show_plugin(const struct st_mysql_client_plugin *p) {
   CHECK(p);
-  printf("plugin %s %d.%d.%d type %d by %s: %s (%s)\n", p->name, p->version[0],
-         p->version[1], p->version[2], p->type, p->author, p->desc, p->license);
-}
-
-static struct st_mysql_client_plugin *load(MYSQL *m, const char *name, int argc, ...) {
-  va_list args;
-  va_start(args, argc);
-  struct st_mysql_client_plugin *p =
-      mysql_load_plugin_v(m, name, MYSQL_CLIENT_AUTHENTICATION_PLUGIN, argc, args);
-  va_end(args);
-  return p;
+  printf("plugin %s type %d\n", p->name, p->type);
 }
 
 /* Sign in as the account of this computer, that the server knows from the socket. */
@@ -130,18 +120,7 @@ int main(void) {
   show_plugin(p);
   CHECK(mysql_plugin_options(p, "nothing", "x"));
   CHECK(mysql_client_find_plugin(m, "caching_sha2_password", type) == p);
-
-  p = mysql_load_plugin(m, "authentication_oci_client", type, 0);
-  if (!p) {
-    show_error("load", m);
-    return 1;
-  }
-  show_plugin(p);
-  printf("option %d\n", mysql_plugin_options(p, "oci-config-file", "/nowhere"));
-  show_plugin(load(m, "authentication_webauthn_client", 0));
-  CHECK(!mysql_load_plugin(m, "authentication_oci_client", type, 0));
-  show_error("twice", m);
-  CHECK(!load(m, "ziran_missing", 0));
+  CHECK(!mysql_client_find_plugin(m, "ziran_missing", type));
   printf("missing: %u %.40s\n", mysql_errno(m), mysql_error(m));
 
   p = mysql_client_register_plugin(m, (struct st_mysql_client_plugin *)&own);

@@ -66,7 +66,7 @@ typedef struct ZmChange {
 } ZmChange;
 
 /* What the last command left to read. */
-enum { ZM_IDLE, ZM_FIELDS, ZM_ROWS, ZM_SENT };
+enum { ZM_IDLE, ZM_FIELDS, ZM_ROWS, ZM_SENT, ZM_LOG };
 
 enum { ZM_PLAIN, ZM_ZLIB, ZM_ZSTD };
 
@@ -84,12 +84,17 @@ typedef struct {
   size_t from, next, joined;
   ZmBuffer frames;
   size_t frames_from;
-  unsigned char sequence, frame;
+  unsigned char sequence, sequence_before, frame;
+  /* The present packet comes again as the next one. */
+  bool again;
   int compression, level;
   ZmReader packet;
   /* A quick call returns when it has to wait for the events in WANTED, for PATIENCE
    * milliseconds at most. The program sets EXPIRED after that time. */
   bool quick, expired;
+  /* A blocking function returns too when it has to wait, and goes on when it is called
+   * again with the same arguments. PAUSED tells that this happened. */
+  bool tracked, paused;
   int wanted;
   int64_t patience, deadline;
   /* What the client does while it connects, for errors. */
@@ -97,10 +102,17 @@ typedef struct {
   int state;
   /* The next line of each function that can wait. */
   int at_connect, at_try, at_secure, at_login, at_command, at_query, at_result;
-  int at_fields, at_file, at_drop, at_first;
+  int at_fields, at_file, at_drop, at_first, at_stmt, at_cursor;
   /* An enum connect_stage. */
   int connecting;
 } ZmLink;
+
+/* The arguments of a function that goes on later. */
+typedef struct {
+  const char *text[5];
+  unsigned long number;
+  unsigned int port, done;
+} ZmCall;
 
 struct ZmLogin;
 struct ZmFile;
@@ -122,6 +134,7 @@ struct st_mysql {
   ZmListed *listed, *first;
   size_t attribute_bytes;
   ZmLink link;
+  ZmCall call;
   struct ZmLogin *login;
   /* The columns of a result that the program did not take yet. */
   ZmPool pool;
@@ -129,12 +142,14 @@ struct st_mysql {
   uint64_t columns, got;
   bool metadata;
   MYSQL_RES *result, *loading;
-  MYSQL_STMT *statements;
+  MYSQL_STMT *statements, *reading;
   ZmChange *changes, *change;
   struct ZmAttributes *attributes;
   struct ZmFile *file;
   struct ZmLog *log;
-  char *stat, *cipher;
+  char *stat, *cipher, *tls_version;
+  /* The commands that mysql_get_optionv returned. */
+  char **commands;
   unsigned char *body;
 
   struct {
@@ -145,6 +160,12 @@ struct st_mysql {
     void *data;
   } infile;
 };
+
+/* Every blocking function begins with this. */
+static inline void zm_block(MYSQL *m) {
+  m->link.quick = m->link.tracked;
+  m->link.paused = false;
+}
 
 /* ---- errors ---- */
 

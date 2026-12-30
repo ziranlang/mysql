@@ -44,7 +44,7 @@ static void load(MYSQL *m, const char *file) {
   char sql[600];
   snprintf(sql, sizeof sql, "LOAD DATA LOCAL INFILE '%s' INTO TABLE loaded", file);
   if (mysql_query(m, sql)) {
-    show_error("not loaded", m);
+    printf("not loaded: %u \"%s\"\n", mysql_errno(m), mysql_error(m));
   } else {
     printf("loaded %d: %s\n", (int)mysql_affected_rows(m), mysql_info(m));
   }
@@ -96,7 +96,9 @@ static bool contains(const unsigned char *data, unsigned long size, const char *
 static void read_log(MYSQL_RPL *log, const char *mark) {
   MYSQL *m = test_connection(0);
   int events = 0, found = 0;
-  CHECK(!mysql_query(m, "SET @source_binlog_checksum = 'NONE'"));
+  /* MariaDB has the older of the two names. */
+  CHECK(!mysql_query(m, "SET @source_binlog_checksum = 'NONE', "
+                        "@master_binlog_checksum = 'NONE'"));
   if (mysql_binlog_open(m, log)) {
     show_error("log", m);
     exit(1);

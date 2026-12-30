@@ -53,18 +53,18 @@ static inline ZmStatus zm_open(MYSQL *m) {
   }
   l->open = true;
   l->local = g->socket != NULL;
+  l->connecting = CONNECT_STAGE_NET_WAIT_CONNECT;
   while (result == ZM_WAIT_WRITE) {
-    l->connecting = CONNECT_STAGE_NET_WAIT_CONNECT;
     ZM_PLACE(l->at_try);
-    status = zm_wait(m, ZM_WAIT_WRITE);
+    int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket)};
+    result = zm_host(ZM_OP_CONNECTED, at);
+    status = result == ZM_WAIT_WRITE ? zm_wait(m, ZM_WAIT_WRITE) : NET_ASYNC_COMPLETE;
     if (status == NET_ASYNC_NOT_READY) {
       return status;
     }
     if (status != NET_ASYNC_COMPLETE) {
       ZM_LEAVE(l->at_try, zm_unreachable(m, ETIMEDOUT));
     }
-    int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket)};
-    result = zm_host(ZM_OP_CONNECTED, at);
   }
   if (result) {
     int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket)};
@@ -151,6 +151,18 @@ static inline void zm_begin_deadline(MYSQL *m) {
   m->link.deadline = seconds ? zm_now() + seconds * 1000LL : 0;
 }
 
+/* Tell the program what the connection uses. */
+static inline bool zm_publish(MYSQL *m) {
+  const ZmLogin *g = m->login;
+  char text[320];
+  snprintf(text, sizeof text,
+           g->socket ? "Localhost via UNIX socket" : "%.255s via TCP/IP", g->host);
+  m->port = g->socket ? 0 : g->port;
+  return zm_keep(&m->host, g->host) && zm_keep(&m->user, g->user) &&
+         zm_keep(&m->passwd, g->password) && zm_keep(&m->unix_socket, g->socket) &&
+         zm_keep(&m->db, g->db) && zm_keep(&m->host_info, text);
+}
+
 /* Connect as the login of the connection says. */
 static inline ZmStatus zm_connect(MYSQL *m) {
   ZmLink *l = &m->link;
@@ -163,6 +175,9 @@ static inline ZmStatus zm_connect(MYSQL *m) {
   }
   for (;;) {
     zm_disconnect(m);
+    if (!zm_publish(m)) {
+      ZM_LEAVE(l->at_connect, zm_refuse(m, 2008));
+    }
     m->reused = g->changing = g->prove = false;
     zm_begin_deadline(m);
     ZM_PLACE(l->at_connect);
@@ -281,6 +296,12 @@ static inline int zm_prepare(MYSQL *m, const char *host, const char *user,
   if (zm_option_files(m)) {
     return 1;
   }
+  if (host && strchr(host, ';')) {
+    if (zm_connection_string(m, host)) {
+      return 1;
+    }
+    host = NULL;
+  }
   ZmLogin *g = calloc(1, sizeof *g);
   if (!g) {
     return zm_fail(m, 2008);
@@ -326,25 +347,9 @@ static inline int zm_prepare(MYSQL *m, const char *host, const char *user,
   return 0;
 }
 
-/* Tell the program what the connection uses. */
-static inline bool zm_publish(MYSQL *m) {
-  const ZmLogin *g = m->login;
-  char text[320];
-  snprintf(text, sizeof text,
-           g->socket ? "Localhost via UNIX socket" : "%.255s via TCP/IP", g->host);
-  m->port = g->socket ? 0 : g->port;
-  return zm_keep(&m->host, g->host) && zm_keep(&m->user, g->user) &&
-         zm_keep(&m->passwd, g->password) && zm_keep(&m->unix_socket, g->socket) &&
-         (m->db || zm_keep(&m->db, g->db)) && zm_keep(&m->host_info, text);
-}
-
 /* Go on with a connection that zm_prepare began. */
 static inline ZmStatus zm_go_on(MYSQL *m) {
   ZmStatus status = zm_connect(m);
-  if (status == NET_ASYNC_COMPLETE && !zm_publish(m)) {
-    zm_disconnect(m);
-    status = zm_refuse(m, 2008);
-  }
   if (status == NET_ASYNC_ERROR) {
     zm_login_free(m->login);
     m->login = NULL;
@@ -356,10 +361,11 @@ static inline MYSQL *mysql_real_connect(MYSQL *m, const char *host, const char *
                                         const char *password, const char *db,
                                         unsigned int port, const char *path,
                                         unsigned long flags) {
-  if (zm_prepare(m, host, user, password, db, port, path, flags)) {
+  zm_block(m);
+  if (!(m->link.tracked && m->link.at_connect) &&
+      zm_prepare(m, host, user, password, db, port, path, flags)) {
     return NULL;
   }
-  m->link.quick = false;
   return zm_go_on(m) == NET_ASYNC_COMPLETE ? m : NULL;
 }
 
@@ -463,14 +469,10 @@ static inline MYSQL *mysql_real_connect_dns_srv(MYSQL *m, const char *name,
 
 /* ---- another user ---- */
 
-static inline bool mysql_change_user(MYSQL *m, const char *user, const char *password,
-                                     const char *db) {
-  ZmLogin *before = m->login;
-  m->link.quick = false;
-  if (zm_start(m) != NET_ASYNC_COMPLETE) {
-    return true;
-  }
-  ZmLogin *g = calloc(1, sizeof *g);
+/* Begin a login that takes the place of the present one if it succeeds. */
+static inline bool zm_change_login(MYSQL *m, const char *user, const char *password,
+                                   const char *db) {
+  ZmLogin *before = m->login, *g = calloc(1, sizeof *g);
   if (!g || !zm_own(&g->host, before->host) || !zm_own(&g->socket, before->socket) ||
       !zm_own(&g->others, before->others) || !zm_own(&g->user, user ? user : "") ||
       !zm_own(&g->password, password) || !zm_own(&g->db, db)) {
@@ -483,17 +485,32 @@ static inline bool mysql_change_user(MYSQL *m, const char *user, const char *pas
   g->seed_size = before->seed_size;
   memcpy(g->offered, before->plugin, sizeof g->offered);
   g->changing = true;
+  g->before = before;
   m->login = g;
   zm_detach_statements(m, "mysql_change_user");
+  return false;
+}
+
+static inline bool mysql_change_user(MYSQL *m, const char *user, const char *password,
+                                     const char *db) {
+  zm_block(m);
+  if (!m->login || !m->login->before) {
+    if (zm_start(m) != NET_ASYNC_COMPLETE || zm_change_login(m, user, password, db)) {
+      return true;
+    }
+  }
+  ZmLogin *g = m->login, *before = g->before;
   ZmStatus status = zm_sign_in(m);
+  if (status == NET_ASYNC_NOT_READY) {
+    return true;
+  }
+  g->before = NULL;
   if (status != NET_ASYNC_COMPLETE) {
     m->login = before;
     zm_login_free(g);
     return true;
   }
   zm_login_free(before);
-  free(m->db);
-  m->db = NULL;
   return !zm_publish(m) && zm_fail(m, 2008);
 }
 
@@ -508,7 +525,7 @@ static inline ZmStatus zm_reset(MYSQL *m) {
 }
 
 static inline int mysql_reset_connection(MYSQL *m) {
-  m->link.quick = false;
+  zm_block(m);
   return zm_reset(m) != NET_ASYNC_COMPLETE;
 }
 
@@ -528,7 +545,7 @@ static inline ZmStatus zm_ping(MYSQL *m) {
 }
 
 static inline int mysql_ping(MYSQL *m) {
-  m->link.quick = false;
+  zm_block(m);
   return zm_ping(m) != NET_ASYNC_COMPLETE;
 }
 
@@ -544,6 +561,12 @@ static inline int64_t zm_peer(MYSQL *m, int kind, int64_t *size) {
     *size = at[1];
   }
   return result;
+}
+
+/* The descriptor of the socket, or -1. */
+static inline my_socket mysql_get_socket(const MYSQL *m) {
+  int64_t at[ZM_SLOTS] = {ZM_AT(&m->link.socket), ZM_PEER_DESCRIPTOR};
+  return m->link.open ? (my_socket)zm_host(ZM_OP_PEER, at) : -1;
 }
 
 static inline const char *mysql_get_ssl_cipher(MYSQL *m) {
@@ -562,7 +585,6 @@ static inline void *mysql_get_ssl_session_data(MYSQL *m, unsigned int ticket,
   int64_t size = 0;
   if (ticket) {
     /* The client keeps only the newest one. */
-    zm_fail(m, 2054);
     return NULL;
   }
   char *data = ZM_POINTER(char *, zm_peer(m, ZM_PEER_SESSION, &size));
@@ -617,6 +639,8 @@ static inline void mysql_close(MYSQL *m) {
     free(*texts[i]);
     *texts[i] = NULL;
   }
+  free(m->tls_version);
+  free(m->commands);
   zm_forget(&m->passwd);
   bool allocated = m->allocated;
   memset(m, 0, sizeof *m);

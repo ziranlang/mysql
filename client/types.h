@@ -277,6 +277,8 @@ typedef struct MYSQL_RPL {
   const unsigned char *buffer;
 } MYSQL_RPL;
 
+typedef int my_socket;
+
 /* MySQL 8.4 option numbers. */
 enum mysql_option {
   MYSQL_OPT_CONNECT_TIMEOUT = 0,
@@ -359,6 +361,9 @@ enum mysql_option {
   ZM_OPTIONS
 };
 
+/* All attributes, for mysql_get_optionv. */
+#define MYSQL_OPT_CONNECT_ATTRS MYSQL_OPT_CONNECT_ATTR_ADD
+
 enum mysql_protocol_type {
   MYSQL_PROTOCOL_DEFAULT,
   MYSQL_PROTOCOL_TCP,
@@ -393,6 +398,17 @@ enum enum_stmt_attr_type {
   STMT_ATTR_CB_USER_DATA,
   STMT_ATTR_CB_PARAM,
   STMT_ATTR_CB_RESULT
+};
+
+/* What STMT_ATTR_STATE tells. */
+enum mysql_stmt_state {
+  MYSQL_STMT_INITTED,
+  MYSQL_STMT_PREPARED,
+  MYSQL_STMT_EXECUTED,
+  MYSQL_STMT_WAITING_USE_OR_STORE,
+  MYSQL_STMT_USE_OR_STORE_CALLED,
+  MYSQL_STMT_USER_FETCHING,
+  MYSQL_STMT_FETCH_DONE
 };
 
 enum enum_cursor_type {

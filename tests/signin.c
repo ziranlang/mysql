@@ -89,6 +89,58 @@ static void fingerprint(void) {
   }
 }
 
+static void told(void *data, enum enum_mariadb_status_info type, ...) {
+  va_list args;
+  va_start(args, type);
+  ++*(int *)data;
+  if (type == STATUS_TYPE) {
+    printf(" status %u", va_arg(args, unsigned int));
+  } else {
+    int kind = va_arg(args, int);
+    const MARIADB_CONST_STRING *text = va_arg(args, MARIADB_CONST_STRING *);
+    printf(" %d %.*s", kind, (int)text->length, text->str);
+    if (kind == SESSION_TRACK_SYSTEM_VARIABLES) {
+      text = va_arg(args, MARIADB_CONST_STRING *);
+      printf("=%.*s", (int)text->length, text->str);
+    }
+  }
+  va_end(args);
+}
+
+/* A slow computer gets more of these reports. */
+static int steps;
+
+static void progress(const MYSQL *m, unsigned int stage, unsigned int stages,
+                     double percent, const char *text, unsigned int size) {
+  steps += m != NULL && stage && stage <= stages && percent >= 0 && percent <= 100 &&
+           size && text[0];
+}
+
+/* Options that only MariaDB's client has. */
+static void special(void) {
+  static const char header[] = "PROXY TCP4 192.0.2.7 192.0.2.8 56324 3306\r\n";
+  MYSQL *m = mysql_init(NULL);
+  int calls = 0;
+  bool yes = true;
+  CHECK(mysql_options(m, MARIADB_OPT_SKIP_READ_RESPONSE, &yes));
+  show_error("refused", m);
+  CHECK(!mysql_optionsv(m, MARIADB_OPT_PROXY_HEADER, header, sizeof header - 1));
+  zx_mysql_callbacks(m, progress, NULL, NULL);
+  CHECK(mysql_real_connect(m, "127.0.0.1", "locked", "correct horse", "test",
+                           (unsigned)atoi(getenv("MYSQL_TEST_PORT")), NULL, 0));
+  show_query(m, "SELECT USER()");
+  CHECK(!mysql_query(m, "SET progress_report_time = 1"));
+  CHECK(!mysql_query(m, "CREATE TEMPORARY TABLE many ENGINE = Aria AS SELECT seq, "
+                        "REPEAT('x', 200) AS t FROM seq_1_to_1000000"));
+  CHECK(!mysql_query(m, "ALTER TABLE many ADD INDEX (t), ADD INDEX (seq), FORCE"));
+  CHECK(steps > 0);
+  zx_mysql_callbacks(m, NULL, told, &calls);
+  CHECK(!mysql_query(m, "SET autocommit = 0"));
+  CHECK(!mysql_query(m, "USE test"));
+  printf("\n%d calls\n", calls);
+  mysql_close(m);
+}
+
 int main(void) {
   const char *right = "correct horse", *wrong = "wrong";
 
@@ -119,6 +171,7 @@ int main(void) {
     CHECK(!sign_in(users[i], "", TCP));
   }
   fingerprint();
+  special();
   /* Without encryption, the password needs the server's public key. */
   MYSQL *m = sign_in("cached", right, TCP | PLAIN | KEY);
   if (m) {

@@ -420,8 +420,42 @@ static inline ZmStatus zm_read_greeting(MYSQL *m) {
   return zm_keep(&m->server_version, version) ? NET_ASYNC_COMPLETE : zm_refuse(m, 2008);
 }
 
+/* Find the first algorithm of a list such as "zstd,uncompressed" that the server has.
+ * Its capability goes to FLAG. False if there is none or if the list has other words.
+ */
+static inline bool zm_choose_compression(const MYSQL *m, const char *list,
+                                         unsigned long *flag) {
+  static const char *const names[] = {"zlib", "zstd", "uncompressed"};
+  static const unsigned long flags[] = {CLIENT_COMPRESS,
+                                        CLIENT_ZSTD_COMPRESSION_ALGORITHM, 0};
+  bool found = false;
+  for (int count = 0; count < 3; count++) {
+    size_t size = strcspn(list, ",");
+    char name[16] = "";
+    int i = 0;
+    if (size < sizeof name) {
+      memcpy(name, list, size);
+    }
+    while (i < 3 && !zm_same(name, names[i])) {
+      i++;
+    }
+    if (i == 3) {
+      return false;
+    }
+    if (!found && (m->server_capabilities & flags[i]) == flags[i]) {
+      found = true;
+      *flag = flags[i];
+    }
+    if (!list[size]) {
+      return found;
+    }
+    list += size + 1;
+  }
+  return false;
+}
+
 /* Choose what the connection can do, from what both sides can. */
-static inline void zm_choose_features(MYSQL *m) {
+static inline ZmStatus zm_choose_features(MYSQL *m) {
   const ZmLogin *g = m->login;
   const char *algorithms = zm_text_of(m, MYSQL_OPT_COMPRESSION_ALGORITHMS);
   unsigned long flags = CLIENT_LONG_PASSWORD | CLIENT_LONG_FLAG | CLIENT_PROTOCOL_41 |
@@ -455,28 +489,21 @@ static inline void zm_choose_features(MYSQL *m) {
     flags |= CLIENT_MULTI_STATEMENTS;
   }
   if (m->settings[MYSQL_OPT_COMPRESS].flag || (g->flags & CLIENT_COMPRESS)) {
-    algorithms = algorithms ? algorithms : "zlib,zstd";
+    algorithms = algorithms ? algorithms : "zlib,zstd,uncompressed";
   }
-  /* Take the first algorithm of the program that the server has. */
-  for (const char *a = algorithms; a && *a; a += strspn(a, ", ")) {
-    size_t size = strcspn(a, ", ");
-    unsigned long flag = size == 4 && !strncmp(a, "zlib", 4) ? CLIENT_COMPRESS
-                         : size == 4 && !strncmp(a, "zstd", 4)
-                             ? CLIENT_ZSTD_COMPRESSION_ALGORITHM
-                             : 0;
-    if (!flag || (m->server_capabilities & flag)) {
-      flags |= flag;
-      break;
-    }
-    a += size;
+  unsigned long compression = 0;
+  if (algorithms && !zm_choose_compression(m, algorithms, &compression)) {
+    return zm_refuse(m, 2066);
   }
+  flags |= compression;
   m->client_flag = flags & m->server_capabilities;
   m->extended_capabilities &= ZM_MARIADB_PROGRESS | ZM_MARIADB_BULK |
                               ZM_MARIADB_METADATA | ZM_MARIADB_CACHE_METADATA |
                               ZM_MARIADB_BULK_RESULTS;
-  if (!m->settings[MYSQL_PROGRESS_CALLBACK].flag) {
+  if (!m->progress) {
     m->extended_capabilities &= ~(unsigned long)ZM_MARIADB_PROGRESS;
   }
+  return NET_ASYNC_COMPLETE;
 }
 
 /* The part that the request for TLS and the login have in common. */

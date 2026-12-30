@@ -121,6 +121,16 @@ enum enum_session_state_type {
   SESSION_TRACK_TRANSACTION_STATE
 };
 
+typedef struct {
+  const char *str;
+  size_t length;
+} MARIADB_CONST_STRING;
+
+/* What MARIADB_OPT_STATUS_CALLBACK reports. An unsigned int with the status of the
+ * server follows the first type. The second one has the type of the change and one
+ * text, or the name and the value of a variable, as MARIADB_CONST_STRING pointers. */
+enum enum_mariadb_status_info { STATUS_TYPE = 0, SESSION_TRACK_TYPE };
+
 #define SESSION_TRACK_BEGIN SESSION_TRACK_SYSTEM_VARIABLES
 #define SESSION_TRACK_END SESSION_TRACK_TRANSACTION_STATE
 

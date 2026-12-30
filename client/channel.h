@@ -279,11 +279,6 @@ static inline ZmStatus zm_server_error(MYSQL *m) {
   return NET_ASYNC_ERROR;
 }
 
-typedef void (*ZmProgress)(const MYSQL *, unsigned int stage, unsigned int stages,
-                           double percent, const char *text, unsigned int size);
-
-static ZmProgress zm_progress;
-
 /* Read the server's answer. An error in it fails. */
 static inline ZmStatus zm_reply(MYSQL *m) {
   for (;;) {
@@ -296,7 +291,9 @@ static inline ZmStatus zm_reply(MYSQL *m) {
     if (zm_int(&r, 2) != 65535 || r.bad) {
       return zm_server_error(m);
     }
-    /* How far a long command is. */
+    /* How far a long command is. Servers send how many texts follow, always 1, before
+     * the rest. */
+    zm_int(&r, 1);
     unsigned int stage = (unsigned int)zm_int(&r, 1);
     unsigned int stages = (unsigned int)zm_int(&r, 1);
     double percent = (double)zm_int(&r, 3) / 1000.0;
@@ -305,8 +302,8 @@ static inline ZmStatus zm_reply(MYSQL *m) {
     if (r.bad) {
       return zm_lost(m, 2027);
     }
-    if (zm_progress && m->settings[MYSQL_PROGRESS_CALLBACK].flag) {
-      zm_progress(m, stage, stages, percent, text ? (const char *)text : "",
+    if (m->progress) {
+      m->progress(m, stage, stages, percent, text ? (const char *)text : "",
                   (unsigned int)size);
     }
   }
@@ -552,6 +549,27 @@ static inline void zm_set_status(MYSQL *m, ZmReader *r) {
   m->warning_count = (unsigned int)zm_int(r, 2);
 }
 
+/* Tell the program about the state of the server if it wants that. */
+static inline void zm_report(MYSQL *m) {
+  if (!m->tell) {
+    return;
+  }
+  m->tell(m->tell_data, STATUS_TYPE, m->server_status);
+  for (const ZmChange *c = m->changes; c; c = c->next) {
+    MARIADB_CONST_STRING text = {c->data, c->size}, value = {NULL, 0};
+    int type = c->type;
+    if (type == SESSION_TRACK_SYSTEM_VARIABLES && c->next) {
+      c = c->next;
+      value.str = c->data;
+      value.length = c->size;
+      m->tell(m->tell_data, SESSION_TRACK_TYPE, type, &text, &value);
+    } else {
+      m->tell(m->tell_data, SESSION_TRACK_TYPE, type, &text);
+    }
+  }
+  zm_forget_changes(m);
+}
+
 /* Take the result of a command from its last packet. The rows of a result end with the
  * same content, or with a short one from servers that do not know the longer form. */
 static inline ZmStatus zm_finish(MYSQL *m, bool rows) {
@@ -560,6 +578,9 @@ static inline ZmStatus zm_finish(MYSQL *m, bool rows) {
   if (rows && !(m->client_flag & CLIENT_DEPRECATE_EOF)) {
     m->warning_count = (unsigned int)zm_int(&r, 2);
     m->server_status = (unsigned int)zm_int(&r, 2);
+    if (!r.bad) {
+      zm_report(m);
+    }
     return r.bad ? zm_lost(m, 2027) : NET_ASYNC_COMPLETE;
   }
   uint64_t changed = zm_length(&r, NULL), id = zm_length(&r, NULL);
@@ -591,6 +612,9 @@ static inline ZmStatus zm_finish(MYSQL *m, bool rows) {
       zm_read_changes(m, &changes);
       r.bad = r.bad || changes.bad;
     }
+  }
+  if (!r.bad) {
+    zm_report(m);
   }
   return r.bad ? zm_lost(m, 2027) : NET_ASYNC_COMPLETE;
 }

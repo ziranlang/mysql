@@ -361,14 +361,15 @@ static inline int mariadb_rpl_get_optionsv(MARIADB_RPL *r,
 /* Tell the server who reads its log. */
 static inline bool zm_replica_register(MARIADB_RPL *r) {
   ZmBuffer data = {0};
-  const char *host = r->host ? r->host : "";
+  const MYSQL *m = r->client;
+  const char *host = r->host ? r->host : m->replica_host ? m->replica_host : "";
   size_t size = strlen(host) < 60 ? strlen(host) : 60;
   zm_put_int(&data, r->log.server_id, 4);
   zm_put_int(&data, size, 1);
   zm_put(&data, host, size);
   /* No user and no password, which the server would show to others. */
   zm_put_int(&data, 0, 2);
-  zm_put_int(&data, r->port, 2);
+  zm_put_int(&data, r->host ? r->port : m->replica_port, 2);
   zm_put_int(&data, 0, 8);
   bool failed = data.failed || zm_tell(r->client, 0x15, data.data, data.size) != 0;
   zm_drop(&data);

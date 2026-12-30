@@ -118,6 +118,10 @@ struct ZmLogin;
 struct ZmFile;
 struct ZmLog;
 
+typedef void (*ZmProgress)(const MYSQL *, unsigned int stage, unsigned int stages,
+                           double percent, const char *text, unsigned int size);
+typedef void (*ZmTell)(void *data, enum enum_mariadb_status_info type, ...);
+
 struct st_mysql {
   char *host, *user, *passwd, *unix_socket, *db;
   char *server_version, *host_info, *info;
@@ -127,11 +131,21 @@ struct st_mysql {
   /* The other members are for the client only. */
   unsigned int error_code;
   char sqlstate[8], error_text[512];
-  bool allocated, mariadb, reused;
+  /* The memory of this record if mysql_init reserved it. */
+  void *memory;
+  bool mariadb, reused;
   const MY_CHARSET_INFO *charset;
   bool charset_invalid;
   ZmSetting settings[ZM_OPTIONS];
   ZmListed *listed, *first;
+  ZmProgress progress;
+  ZmTell tell;
+  void *tell_data;
+  /* What to send before anything else, and how a replica names itself. */
+  unsigned char *proxy;
+  size_t proxy_size;
+  char *replica_host;
+  unsigned int replica_port;
   size_t attribute_bytes;
   ZmLink link;
   ZmCall call;
@@ -241,7 +255,7 @@ static inline const char *zm_error_text(unsigned int code) {
   case 2061:
     return "Authentication plugin '%s' reported error: %s";
   case 2066:
-    return "Compression algorithm '%s' is not supported";
+    return "Connection failed due to wrongly configured compression algorithm";
   case 2068:
     return "LOAD DATA LOCAL INFILE file request rejected due to restrictions on "
            "access.";
@@ -309,7 +323,6 @@ static inline ZmType zm_type_of(enum mysql_option option) {
   case MYSQL_OPT_SSL_FIPS_MODE:
   case MYSQL_OPT_ZSTD_COMPRESSION_LEVEL:
   case MARIADB_OPT_PORT:
-  case MARIADB_OPT_TLS_CIPHER_STRENGTH:
     return ZM_NUMBER;
   case MYSQL_OPT_COMPRESS:
   case MYSQL_REPORT_DATA_TRUNCATION:
@@ -324,8 +337,6 @@ static inline ZmType zm_type_of(enum mysql_option option) {
   case MARIADB_OPT_FOUND_ROWS:
   case MARIADB_OPT_MULTI_STATEMENTS:
   case MARIADB_OPT_MULTI_RESULTS:
-  case MARIADB_OPT_CONNECTION_READ_ONLY:
-  case MARIADB_OPT_SKIP_READ_RESPONSE:
     return ZM_FLAG;
   case MYSQL_OPT_MAX_ALLOWED_PACKET:
   case MYSQL_OPT_NET_BUFFER_LENGTH:
@@ -360,7 +371,6 @@ static inline ZmType zm_type_of(enum mysql_option option) {
   case MARIADB_OPT_TLS_PEER_FP_LIST:
   case MARIADB_OPT_TLS_PASSPHRASE:
   case MARIADB_OPT_RESTRICTED_AUTH:
-  case MARIADB_OPT_PROXY_HEADER:
     return ZM_TEXT;
   default:
     return ZM_NO_TYPE;
@@ -454,6 +464,22 @@ static inline int zm_attribute(MYSQL *m, const char *key, const char *value) {
   return 0;
 }
 
+/* ZX has no address for a function that a void pointer could hold. */
+static inline int zm_no_function(MYSQL *m) {
+  return zm_fail_as(m, 2054, "Use zx_mysql_callbacks to give the client a function");
+}
+
+/* Let the client call PROGRESS with how far a long command is, and TELL with every
+ * status and session change. Each can be NULL. With TELL, the functions
+ * mysql_session_track_get_first and _next find nothing. This takes the place of
+ * MYSQL_PROGRESS_CALLBACK and MARIADB_OPT_STATUS_CALLBACK. */
+static inline void zx_mysql_callbacks(MYSQL *m, ZmProgress progress, ZmTell tell,
+                                      void *data) {
+  m->progress = progress;
+  m->tell = tell;
+  m->tell_data = data;
+}
+
 static inline int mysql_options(MYSQL *m, enum mysql_option option, const void *arg) {
   if (!m) {
     return 1;
@@ -483,6 +509,12 @@ static inline int mysql_options(MYSQL *m, enum mysql_option option, const void *
   case MYSQL_OPT_NONBLOCK:
     s->flag = true;
     return 0;
+  case MYSQL_PROGRESS_CALLBACK:
+    return zm_no_function(m);
+  case MYSQL_OPT_USE_RESULT:
+  case MARIADB_OPT_TLS_CIPHER_STRENGTH:
+    /* The documentation says that these have no effect. */
+    return 0;
   case MYSQL_READ_DEFAULT_FILE:
   case MYSQL_READ_DEFAULT_GROUP:
     /* Without a value, the client reads the usual files and groups. */
@@ -507,7 +539,7 @@ static inline int mysql_options(MYSQL *m, enum mysql_option option, const void *
     s->bytes = *(const unsigned long *)arg;
     return 0;
   default:
-    return 1;
+    return zm_fail(m, 2054);
   }
 }
 
@@ -627,15 +659,15 @@ static inline bool mysql_more_results(MYSQL *m) {
 }
 
 static inline MYSQL *mysql_init(MYSQL *m) {
-  bool allocate = !m;
-  if (allocate) {
-    m = malloc(sizeof(MYSQL));
+  void *memory = NULL;
+  if (!m) {
+    m = memory = malloc(sizeof(MYSQL));
   }
   if (!m) {
     return NULL;
   }
   memset(m, 0, sizeof(MYSQL));
-  m->allocated = allocate;
+  m->memory = memory;
   m->settings[MYSQL_REPORT_DATA_TRUNCATION].flag = true;
   m->settings[MYSQL_OPT_SSL_MODE].number = SSL_MODE_PREFERRED;
   return m;

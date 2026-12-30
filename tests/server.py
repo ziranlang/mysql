@@ -8,11 +8,14 @@ again whenever a program shuts it down.
 from contextlib import contextmanager
 import ctypes
 import getpass
+from hashlib import sha256
 import os
 from pathlib import Path
 import shutil
 import signal
 import socket
+import ssl
+import struct
 import subprocess
 from tempfile import TemporaryDirectory
 import threading
@@ -48,6 +51,17 @@ def free_port():
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
         return probe.getsockname()[1]
+
+
+def fingerprint(port):
+    """The SHA-256 fingerprint of the certificate that the server on this port shows."""
+    context = ssl._create_unverified_context()
+    with socket.create_connection(('127.0.0.1', port), 5) as plain:
+        plain.recv(4096)
+        # The request for TLS: protocol 4.1, TLS and secure connection, UTF-8.
+        plain.sendall(struct.pack('<I', 32 | 1 << 24) + struct.pack('<IIB23x', 0x8a00, 1 << 24, 45))
+        with context.wrap_socket(plain) as secure:
+            return sha256(secure.getpeercert(True)).hexdigest()
 
 
 @contextmanager
@@ -114,14 +128,16 @@ def server():
             shutil.copytree(folder / 'main', folder / 'spare', ignore=shutil.ignore_patterns('auto.cnf'))
             port = free_port()
             processes['main'] = start('main', bind_address='127.0.0.1', port=port, log_bin='log', server_id=1,
-                                      gtid_mode='ON', enforce_gtid_consistency='ON', local_infile='ON',
+                                      gtid_mode='ON', enforce_gtid_consistency='ON', local_infile='ON', max_allowed_packet='64M',
                                       plugin_load_add='auth_socket.so', init_file=folder / 'setup.sql')
             processes['spare'] = start('spare', skip_networking='ON', skip_log_bin='ON')
             keeper.start()
             ready('main')
             ready('spare')
+            known = fingerprint(port)
+            (folder / 'fingerprints.txt').write_text(f'{0:064x}\n{known}\n')
             yield dict(MYSQL_TEST=str(folder / 'main/s'), MYSQL_TEST_SPARE=str(folder / 'spare/s'),
-                       MYSQL_TEST_PORT=str(port), MYSQL_TEST_KEYS=str(folder / 'main'),
+                       MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known, MYSQL_TEST_KEYS=str(folder / 'main'),
                        MYSQL_TEST_FILES=str(folder), MYSQL_TEST_ACCOUNT=getpass.getuser(),
                        LIBMYSQL_PLUGIN_DIR=str(PLUGINS), HOME=str(folder))
         finally:

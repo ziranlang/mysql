@@ -72,13 +72,25 @@ static inline ZmStatus zm_open(MYSQL *m) {
     free(ZM_POINTER(char *, at[1]));
     ZM_LEAVE(l->at_try, zm_unreachable(m, at[0]));
   }
+  if (m->proxy) {
+    unsigned char *to = zm_room(zm_compose(m), m->proxy_size);
+    if (!to) {
+      ZM_LEAVE(l->at_try, zm_refuse(m, 2008));
+    }
+    memcpy(l->out.data, m->proxy, m->proxy_size);
+    l->out.size = m->proxy_size;
+    l->packed = true;
+    ZM_STEP(l->at_try, zm_send(m));
+  }
   l->connecting = CONNECT_STAGE_READ_GREETING;
   l->stage = "reading initial communication packet";
   ZM_STEP(l->at_try, zm_receive(m));
   if (zm_read_greeting(m) != NET_ASYNC_COMPLETE) {
     ZM_LEAVE(l->at_try, NET_ASYNC_ERROR);
   }
-  zm_choose_features(m);
+  if (zm_choose_features(m) != NET_ASYNC_COMPLETE) {
+    ZM_LEAVE(l->at_try, NET_ASYNC_ERROR);
+  }
   if (zm_wants_tls(m, &forced)) {
     if (m->server_capabilities & CLIENT_SSL) {
       m->client_flag |= CLIENT_SSL;
@@ -641,12 +653,12 @@ static inline void mysql_close(MYSQL *m) {
   }
   free(m->tls_version);
   free(m->commands);
+  free(m->proxy);
+  free(m->replica_host);
   zm_forget(&m->passwd);
-  bool allocated = m->allocated;
+  void *memory = m->memory;
   memset(m, 0, sizeof *m);
-  if (allocated) {
-    free(m);
-  }
+  free(memory);
 }
 
 static inline void mysql_reset_server_public_key(void) {

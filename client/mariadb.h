@@ -4,11 +4,6 @@
 /* The functions that only MariaDB's client has. */
 #include "async.h"
 
-typedef struct {
-  const char *str;
-  size_t length;
-} MARIADB_CONST_STRING;
-
 typedef MY_CHARSET_INFO MARIADB_CHARSET_INFO;
 
 /* ---- options ---- */
@@ -20,6 +15,23 @@ static inline int mysql_optionsv(MYSQL *m, enum mysql_option option, const void 
   int failed;
   if (option == MYSQL_OPT_CONNECT_ATTR_ADD || option == MYSQL_OPT_USER_PASSWORD) {
     failed = mysql_options4(m, option, arg, va_arg(args, const void *));
+  } else if (option == MARIADB_OPT_PROXY_HEADER) {
+    size_t size = va_arg(args, size_t);
+    void *copy = arg && size ? malloc(size) : NULL;
+    failed = arg && size && !copy ? zm_fail(m, 2008) : 0;
+    if (copy) {
+      memcpy(copy, arg, size);
+    }
+    if (!failed) {
+      free(m->proxy);
+      m->proxy = copy;
+      m->proxy_size = copy ? size : 0;
+    }
+  } else if (option == MARIADB_OPT_STATUS_CALLBACK) {
+    failed = zm_no_function(m);
+  } else if (option == MARIADB_OPT_RPL_REGISTER_REPLICA) {
+    failed = !zm_keep(&m->replica_host, arg) && zm_fail(m, 2008);
+    m->replica_port = va_arg(args, unsigned int);
   } else {
     failed = mysql_options(m, option, arg);
   }

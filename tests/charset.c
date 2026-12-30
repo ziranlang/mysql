@@ -40,9 +40,9 @@ static void portable_info(MYSQL *m, char *out) {
 #endif
   MY_CHARSET_INFO c;
   mysql_get_character_set_info(m, &c);
-  snprintf(out, 512, "%s %u %u %s %s %s %s %u %u", mysql_character_set_name(m),
-           c.number, c.state, c.csname, c.name, c.comment, c.dir ? c.dir : "-",
-           c.mbminlen, c.mbmaxlen);
+  /* The state holds flags for the inside of the reference. */
+  snprintf(out, 512, "%s %u %s %s %s %s %u %u", mysql_character_set_name(m), c.number,
+           c.csname, c.name, c.comment, c.dir ? c.dir : "-", c.mbminlen, c.mbmaxlen);
 }
 #ifndef REFERENCE
 static int check(MYSQL *m, const char *p, unsigned long n) {
@@ -91,7 +91,10 @@ int main(void) {
       fprintf(stderr, "%s vs %s\n", a, b);
       return 3;
     }
-    if (k > 15) {
+    if (k > 15 || (names[k] && !strcmp(names[k], "gb18030"))) {
+      /* The reference does not escape a GB18030 character that is cut off, so the
+       * server takes the next backslash as its end. escape.c tests this with a server.
+       */
       continue;
     }
     for (int i = 0; i < 256; i++) {

@@ -15,6 +15,8 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
+from server import fingerprint, free_port
+
 MODULE = Path(__file__).resolve().parents[1]
 SERVER = Path(os.environ.get('MARIADB_SERVER') or MODULE / 'build/mariadb')
 SETUP = '''CREATE OR REPLACE DATABASE test;
@@ -32,12 +34,6 @@ GRANT ALL ON *.* TO tester@localhost WITH GRANT OPTION;
 GRANT ALL ON test.* TO locked@'%', signer@'%', parser@'%', cached@'%', asked@'%', plain@'%';
 '''
 PLUGINS = 'auth_ed25519;dialog_examples.so;auth_test_plugin.so;qa_auth_interface.so'
-
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
 
 
 def end_with(parent):
@@ -72,7 +68,8 @@ def server(*options):
                             socket=folder / 's', pid_file=folder / 'pid', secure_file_priv=folder, bind_address='127.0.0.1',
                             port=port, log_bin='log', server_id=1, local_infile='ON', init_file=folder / 'setup.sql',
                             innodb_buffer_pool_size='32M', innodb_flush_log_at_trx_commit=0, default_time_zone='+00:00',
-                            lc_messages_dir=SERVER / 'share', plugin_load_add=PLUGINS, plugin_maturity='unknown')
+                            lc_messages_dir=SERVER / 'share', plugin_load_add=PLUGINS, plugin_maturity='unknown', proxy_protocol_networks='127.0.0.1',
+                            max_allowed_packet='64M')
             command = [SERVER / 'bin/mariadbd', '--no-defaults', *(f'--{key}={value}' for key, value in settings.items()),
                        *options]
             process = subprocess.Popen(command, env=own, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
@@ -89,7 +86,10 @@ def server(*options):
                 time.sleep(0.02)
             if process.poll() is not None or not (folder / 's').exists():
                 raise RuntimeError('MariaDB did not start: ' + log.read_text(errors='replace')[-3000:])
-            yield dict(MYSQL_TEST=str(folder / 's'), MYSQL_TEST_PORT=str(port), MYSQL_TEST_FILES=str(folder),
+            known = fingerprint(port)
+            (folder / 'fingerprints.txt').write_text(f'{0:064x}\n{known}\n')
+            yield dict(MYSQL_TEST=str(folder / 's'), MYSQL_TEST_PORT=str(port), MYSQL_TEST_FINGERPRINT=known,
+                       MYSQL_TEST_FILES=str(folder),
                        MYSQL_TEST_LOG=str(log), HOME=str(folder))
         finally:
             if process:

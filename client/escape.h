@@ -4,25 +4,11 @@
 /* Texts for SQL without a connection. */
 #include "../../bytes/ziran_bytes.h"
 
-/* The letter that follows a backslash in place of C, or 0 if C can stay. */
-static inline char zm_escape(char c) {
-  switch (c) {
-  case 0:
-    return '0';
-  case '\n':
-    return 'n';
-  case '\r':
-    return 'r';
-  case 26:
-    return 'Z';
-  case '\\':
-  case '\'':
-  case '"':
-    return c;
-  default:
-    return 0;
-  }
-}
+/* The letter that follows a backslash in place of each character, or 0 if it can stay.
+ */
+static const char zm_escapes[128] = {
+    [0] = '0',   ['\n'] = 'n',  ['\r'] = 'r', [26] = 'Z',
+    ['"'] = '"', ['\''] = '\'', ['\\'] = '\\'};
 
 /* These functions need 2 * length + 1 bytes in TO. */
 static inline unsigned long mysql_hex_string(char *to, const char *from,
@@ -41,12 +27,12 @@ static inline unsigned long mysql_escape_string(char *to, const char *from,
                                                 unsigned long length) {
   unsigned long used = 0;
   for (unsigned long i = 0; i < length; ++i) {
-    char c = from[i], escaped = zm_escape(c);
+    unsigned char c = (unsigned char)from[i];
+    char escaped = c < 128 ? zm_escapes[c] : 0;
     if (escaped) {
       to[used++] = '\\';
-      c = escaped;
     }
-    to[used++] = c;
+    to[used++] = escaped ? escaped : from[i];
   }
   to[used] = 0;
   return used;

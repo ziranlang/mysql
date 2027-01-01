@@ -36,6 +36,14 @@ static inline const unsigned char *zm_take(ZmReader *r, uint64_t size) {
 
 static inline uint64_t zm_load(const unsigned char *data, int bytes) {
   uint64_t value = 0;
+  if (bytes == 1) {
+    return data[0];
+  }
+  if (bytes == 4 || bytes == 8) {
+    value = data[0] | (uint64_t)data[1] << 8 | (uint64_t)data[2] << 16 |
+            (uint64_t)data[3] << 24;
+    return bytes == 4 ? value : value | zm_load(data + 4, 4) << 32;
+  }
   while (bytes-- > 0) {
     value = value << 8 | data[bytes];
   }

@@ -222,7 +222,7 @@ static inline size_t zm_copy_digits(const unsigned char *data, size_t size, char
 }
 
 /* Read the number at the start of a text, or zero. */
-static inline double zm_parse_real(const unsigned char *data, size_t size) {
+static inline double zm_parse_long_real(const unsigned char *data, size_t size) {
   char text[420], *to = text;
   const char *whole_end = text + 330, *part_end = text + 400;
   size_t i = 0, digits;
@@ -269,6 +269,11 @@ static inline double zm_parse_real(const unsigned char *data, size_t size) {
 #else
   return strtod(text, NULL);
 #endif
+}
+
+static inline double zm_parse_real(const unsigned char *data, size_t size) {
+  double value;
+  return zsql_short_real(data, size, &value) ? value : zm_parse_long_real(data, size);
 }
 
 /* Read "2026-12-29", "2026-12-29 13:14:15.5" or "-838:59:59". */

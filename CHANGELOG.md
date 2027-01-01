@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Fetch prepared results and escape texts several times faster on ZX.
 - Use the shared SQL core for buffers, result memory, number text and the calls to the computer.
 - Read the values of rows in the binary log with `mariadb_rpl_extract_rows`, unpack compressed events, and confirm transactions in the semi-synchronous mode.
 - Convert texts between character sets with `mariadb_convert_string`, and add `mysql_get_server_name`.

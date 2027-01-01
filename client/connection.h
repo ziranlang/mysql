@@ -24,13 +24,12 @@ typedef struct {
 #endif
 } ZmHandle;
 
-static inline int64_t zm_host(int operation, int64_t *at) {
+/* Run an operation of the host. AT holds its arguments and then its results. */
 #ifdef ZSQL_GUEST
-  return zsql_native(zxv_native("mysql.host"), operation, at);
+#define zm_host(operation, at) zsql_native(zxv_native("mysql.host"), operation, at)
 #else
-  return zm_host_call(operation, at);
+#define zm_host(operation, at) zm_host_call(operation, at)
 #endif
-}
 
 /* Options that add to earlier ones. */
 typedef struct ZmListed {

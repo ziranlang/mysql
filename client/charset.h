@@ -195,6 +195,19 @@ static inline unsigned long mysql_real_escape_string_quote(MYSQL *m, char *to,
     return (unsigned long)-1;
   }
   for (unsigned long i = 0; i < length;) {
+    char c = from[i];
+    unsigned int code = (unsigned char)c;
+    /* Every character below 128 is one byte in all of these character sets. */
+    if (code < 128) {
+      char escaped = zm_escapes[code];
+      if (doubled ? c == quote : escaped) {
+        to[used++] = doubled ? c : '\\';
+        c = doubled ? c : escaped;
+      }
+      to[used++] = c;
+      i++;
+      continue;
+    }
     size_t size = cs->mbmaxlen == 1
                       ? 1
                       : zm_character(cs->csname, (const unsigned char *)from + i,
@@ -205,16 +218,12 @@ static inline unsigned long mysql_real_escape_string_quote(MYSQL *m, char *to,
       i += size;
       continue;
     }
-    char c = from[i++];
     /* A byte that begins a character without its end could hide the next escape. */
-    char escaped = size ? zm_escape(c) : c;
-    if (doubled && c == quote) {
-      to[used++] = quote;
-    } else if (!doubled && escaped) {
-      to[used++] = '\\';
-      c = escaped;
+    if (doubled ? c == quote : !size) {
+      to[used++] = doubled ? c : '\\';
     }
     to[used++] = c;
+    i++;
   }
   to[used] = 0;
   return used;

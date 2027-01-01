@@ -859,6 +859,23 @@ static inline bool zm_give(const ZmValue *v, const MYSQL_FIELD *f, MYSQL_BIND *b
   return *b->error;
 }
 
+/* Store a number that the program keeps in the type of the column. Returns false if
+ * there is none, or if it needs more care. */
+static inline bool zm_give_same(ZmBinaryRow *row, const MYSQL_FIELD *f,
+                                unsigned int index, MYSQL_BIND *b) {
+  int size = f->type == b->buffer_type ? zm_fixed_size(f->type) : 0;
+  if (!size || zm_left(&row->values) < (size_t)size ||
+      !(f->flags & UNSIGNED_FLAG) != !b->is_unsigned ||
+      row->nulls[(index + 2) / 8] >> (index + 2) % 8 & 1) {
+    return false;
+  }
+  zm_set_bits(b->buffer, zm_load(row->values.at, size), size);
+  row->values.at += size;
+  *b->length = (unsigned long)size;
+  *b->is_null = *b->error = false;
+  return true;
+}
+
 static inline ZmStatus zm_bad_row(MYSQL_STMT *stmt) {
   stmt->row = NULL;
   zm_stmt_fail(stmt, 2027);
@@ -887,6 +904,9 @@ static inline ZmStatus zm_fetch(MYSQL_STMT *stmt, int *result) {
     bool good = zm_open_row(stmt->row, stmt->row_size, c->count, &row);
     for (unsigned int i = 0; good && i < c->count; i++) {
       ZmValue v;
+      if (zm_give_same(&row, &c->fields[i], i, &stmt->out[i])) {
+        continue;
+      }
       good = zm_next_value(&row, &c->fields[i], i, &v);
       cut = (good && zm_give(&v, &c->fields[i], &stmt->out[i], 0)) || cut;
     }

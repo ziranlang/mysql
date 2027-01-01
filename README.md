@@ -82,7 +82,9 @@ Both kinds work and can be mixed with blocking calls on other connections. The f
 - `MYSQL_FIELD.max_length` of a stored prepared result has the exact length of dates and times.
 - Bound results keep the sign of negative times, report an unsigned number that does not fit a signed buffer, and give type -1 for an invalid date. A number that is too long for a text buffer is cut and reported.
 - `MY_CHARSET_INFO.state` is always 0.
-- `mariadb_convert_string` is deprecated and always fails with `ENOTSUP`, as in MariaDB's standard build. `mariadb_rpl_extract_rows` is missing, because the documentation does not describe its result. The binary log reader has no semisynchronous mode and does not unpack compressed events.
+- `mariadb_convert_string`, which always fails in MariaDB's standard build, converts between all character sets of both servers except `binary`. Sizes and errors are those of `iconv`.
+- `mariadb_rpl_extract_rows` also reads `CHAR`, `BINARY`, `ENUM`, `SET`, `UUID`, `INET4`, `INET6` and compressed columns, where MariaDB's library fails. With `binlog_row_metadata = FULL` on the server, numbers have their sign. The log has no spaces or zero bytes at the end of `CHAR` and `BINARY` values.
+- The binary log reader unpacks compressed events only with `MARIADB_RPL_UNCOMPRESS`, except for rows, which are always unpacked.
 - `mariadb_get_infov` does not know the values for the error table and for certificate details.
 
 ## Tests
@@ -100,6 +102,6 @@ python3 -B tests/fuzz.py 60          # change recorded answers for 60 seconds, n
 
 ## Compatibility and reuse
 
-The client was written from public documentation: the [protocol](https://mariadb.com/docs/server/reference/clientserver-protocol), [client API](https://mariadb.com/docs/connectors/mariadb-connector-c) and [nonblocking API](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library) of MariaDB, the [client/server protocol](https://dev.mysql.com/doc/dev/mysql-server/8.4.4/PAGE_PROTOCOL.html), [C API](https://dev.mysql.com/doc/c-api/8.4/en/) and [error messages](https://dev.mysql.com/doc/mysql-errors/8.4/en/client-error-reference.html) of MySQL, and from the answers of both servers. It contains no source of either project. Names of functions, options and errors, error texts and the numbers of character sets are the same, because programs and servers depend on them.
+The client was written from public documentation: the [protocol](https://mariadb.com/docs/server/reference/clientserver-protocol), [client API](https://mariadb.com/docs/connectors/mariadb-connector-c) and [nonblocking API](https://mariadb.com/docs/server/reference/product-development/mariadb-internals/using-mariadb-with-your-programs-api/non-blocking-client-library) of MariaDB, the [client/server protocol](https://dev.mysql.com/doc/dev/mysql-server/8.4.4/PAGE_PROTOCOL.html), [C API](https://dev.mysql.com/doc/c-api/8.4/en/) and [error messages](https://dev.mysql.com/doc/mysql-errors/8.4/en/client-error-reference.html) of MySQL, and from the answers of both servers. It contains no source of either project. The members of `MARIADB_RPL_ROW` and `MARIADB_RPL_VALUE` have their names from MariaDB's public header `mariadb_rpl.h`, because the documentation does not list them. Names of functions, options and errors, error texts and the numbers of character sets are the same, because programs and servers depend on them.
 
 It uses `ziran/crypto` for SHA-1, SHA-256 and SHA-512, `ziran/zip` for compression, `ziran/bytes` for hexadecimal texts and `ziran/text` for UTF-8. Everything here has the BSD-3-Clause license.

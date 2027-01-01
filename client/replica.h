@@ -252,7 +252,9 @@ typedef struct st_mariadb_rpl {
   MYSQL_RPL log;
   char *file, *host;
   unsigned int port;
-  bool verify, checksums;
+  bool verify, checksums, unpack, extract;
+  /* Tell the server when a transaction has arrived. */
+  bool semi_sync;
   unsigned int error_code;
   char error_text[512];
 } MARIADB_RPL;
@@ -269,6 +271,12 @@ static inline MARIADB_RPL *mariadb_rpl_init(MYSQL *m) {
     r->log.start_position = 4;
   }
   return r;
+}
+
+/* MariaDB's header calls this one with the version of the structures. */
+static inline MARIADB_RPL *mariadb_rpl_init_ex(MYSQL *m, unsigned int version) {
+  (void)version;
+  return mariadb_rpl_init(m);
 }
 
 static inline uint32_t mariadb_rpl_errno(MARIADB_RPL *r) {
@@ -314,6 +322,16 @@ static inline int mariadb_rpl_optionsv(MARIADB_RPL *r, enum mariadb_rpl_option o
   case MARIADB_RPL_VERIFY_CHECKSUM:
     r->verify = va_arg(args, unsigned int) != 0;
     break;
+  case MARIADB_RPL_UNCOMPRESS:
+    r->unpack = va_arg(args, unsigned int) != 0;
+    break;
+  case MARIADB_RPL_EXTRACT_VALUES:
+    /* mariadb_rpl_extract_rows works with and without it. */
+    r->extract = va_arg(args, unsigned int) != 0;
+    break;
+  case MARIADB_RPL_SEMI_SYNC:
+    r->semi_sync = va_arg(args, unsigned int) != 0;
+    break;
   case MARIADB_RPL_HOST:
     kept = zm_keep(&r->host, va_arg(args, const char *));
     break;
@@ -347,8 +365,17 @@ static inline int mariadb_rpl_get_optionsv(MARIADB_RPL *r,
   case MARIADB_RPL_FLAGS:
     *va_arg(args, unsigned int *) = r->log.flags;
     break;
+  case MARIADB_RPL_VERIFY_CHECKSUM:
+    *va_arg(args, unsigned int *) = r->verify;
+    break;
+  case MARIADB_RPL_UNCOMPRESS:
+    *va_arg(args, unsigned int *) = r->unpack;
+    break;
+  case MARIADB_RPL_EXTRACT_VALUES:
+    *va_arg(args, unsigned int *) = r->extract;
+    break;
   case MARIADB_RPL_SEMI_SYNC:
-    *va_arg(args, unsigned int *) = 0;
+    *va_arg(args, unsigned int *) = r->semi_sync;
     break;
   default:
     failed = zm_replica_fail(r, 2054);
@@ -387,8 +414,10 @@ static inline int mariadb_rpl_open(MARIADB_RPL *r) {
       "SET @mariadb_slave_capability = 4, @source_binlog_checksum = "
       "COALESCE(@source_binlog_checksum, @master_binlog_checksum, "
       "@@global.binlog_checksum), @master_binlog_checksum = @source_binlog_checksum";
-  if (mysql_query(m, setup) || zm_replica_register(r) ||
-      mysql_binlog_open(m, &r->log)) {
+  if (mysql_query(m, setup) ||
+      (r->semi_sync && mysql_query(m, "SET @rpl_semi_sync_slave = 1, "
+                                      "@rpl_semi_sync_replica = 1")) ||
+      zm_replica_register(r) || mysql_binlog_open(m, &r->log)) {
     return zm_replica_fail(r, mysql_errno(m));
   }
   return 0;
@@ -434,7 +463,53 @@ static inline MARIADB_STRING zm_event_copy(MARIADB_RPL_EVENT *e, MARIADB_STRING 
   return text;
 }
 
-static inline void zm_query_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
+/* A number with its highest byte first. */
+static inline uint64_t zm_big(ZmReader *r, unsigned int bytes) {
+  const unsigned char *data = zm_take(r, bytes);
+  uint64_t value = 0;
+  while (data && bytes--) {
+    value = value << 8 | *data++;
+  }
+  return value;
+}
+
+/* Unpack a text, an event or a value of a column. The first byte has the kind of
+ * packing and the size of the length that follows. It is zero in front of other bytes.
+ */
+static inline MARIADB_STRING zm_unpack_text(ZsqlPool *pool, MARIADB_STRING packed,
+                                            bool *bad) {
+  enum { DEFLATE = 8, NO_HEADER = 8 };
+
+  MARIADB_STRING value = {packed.str, 0};
+  ZmReader r = zm_reader(packed.str, packed.length);
+  unsigned int kind = packed.length ? (unsigned int)zm_int(&r, 1) : 0;
+  if (!kind) {
+    value.length = zm_left(&r);
+    value.str = (char *)(uintptr_t)r.at;
+    return value;
+  }
+  uint64_t size = (kind & 7) <= 4 ? zm_big(&r, kind & 7) : UINT64_MAX;
+  /* Deflate makes nothing more than 1032 times smaller. */
+  *bad = kind >> 4 != DEFLATE || r.bad || size / 1100 > zm_left(&r);
+  value.str = *bad ? NULL : zsql_pool_take(pool, (size_t)size + 1);
+  z_stream z;
+  memset(&z, 0, sizeof z);
+  if (!value.str || inflateInit2(&z, kind & NO_HEADER ? -15 : 15) != Z_OK) {
+    *bad = true;
+    return value;
+  }
+  z.next_in = (Bytef *)(uintptr_t)r.at;
+  z.avail_in = (uInt)zm_left(&r);
+  z.next_out = (Bytef *)value.str;
+  z.avail_out = (uInt)size;
+  *bad = inflate(&z, Z_FINISH) != Z_STREAM_END || z.avail_out;
+  inflateEnd(&z);
+  value.str[size] = 0;
+  value.length = (size_t)size;
+  return value;
+}
+
+static inline void zm_query_event(MARIADB_RPL_EVENT *e, ZmReader *r, bool unpack) {
   struct st_mariadb_rpl_query_event *q = &e->event.query;
   q->thread_id = (uint32_t)zm_int(r, 4);
   q->seconds = (uint32_t)zm_int(r, 4);
@@ -443,10 +518,17 @@ static inline void zm_query_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
   q->status = zm_event_text(r, zm_int(r, 2));
   q->database = zm_event_text(r, database);
   zm_int(r, 1);
-  q->statement = zm_event_copy(e, zm_event_rest(r));
+  q->statement = zm_event_rest(r);
+  q->statement = unpack && e->event_type == QUERY_COMPRESSED_EVENT
+                     ? zm_unpack_text(&e->memroot, q->statement, &r->bad)
+                     : zm_event_copy(e, q->statement);
 }
 
-/* The size of what the binary log tells about the type of a column. */
+static inline bool zm_is_number(char type) {
+  int kind = (unsigned char)type;
+  return IS_NUM(kind) && kind != MYSQL_TYPE_NULL;
+}
+
 static inline void zm_table_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
   struct st_mariadb_rpl_table_map_event *t = &e->event.table_map;
   t->table_id = zm_int(r, 6);
@@ -467,7 +549,12 @@ static inline void zm_table_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
     ZmReader value = zm_reader(data.data, data.length);
     switch (r->bad ? 0 : kind) {
     case 1:
-      t->signed_indicator = (unsigned char *)text.str;
+      /* One bit for every column with numbers. */
+      for (uint64_t i = 0, bits = 0; i < count; i++) {
+        bits += zm_is_number(t->column_types.str[i]);
+        r->bad = r->bad || (bits + 7) / 8 > text.length;
+      }
+      t->signed_indicator = r->bad ? NULL : (unsigned char *)text.str;
       break;
     case 2:
       t->default_charset = (uint32_t)zm_length(&value, NULL);
@@ -505,6 +592,13 @@ static inline void zm_table_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
   }
 }
 
+static inline bool zm_has_rows(int type) {
+  return (type >= WRITE_ROWS_EVENT_V1 && type <= DELETE_ROWS_EVENT_V1) ||
+         (type >= WRITE_ROWS_EVENT && type <= DELETE_ROWS_EVENT) ||
+         (type >= WRITE_ROWS_COMPRESSED_EVENT_V1 &&
+          type <= DELETE_ROWS_COMPRESSED_EVENT);
+}
+
 static inline void zm_rows_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
   struct st_mariadb_rpl_rows_event *w = &e->event.rows;
   int type = e->event_type;
@@ -535,6 +629,9 @@ static inline void zm_rows_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
     w->column_update_bitmap = (unsigned char *)zm_event_text(r, bytes).str;
   }
   MARIADB_STRING rows = zm_event_rest(r);
+  if (compressed && !r->bad) {
+    rows = zm_unpack_text(&e->memroot, rows, &r->bad);
+  }
   w->row_data = rows.str;
   w->row_data_size = rows.length;
 }
@@ -602,7 +699,7 @@ static inline void zm_format_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
 
 /* Read the content of an event. Events that the documentation does not describe only
  * have the common members. */
-static inline bool zm_read_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
+static inline bool zm_read_event(MARIADB_RPL_EVENT *e, ZmReader *r, bool unpack) {
   switch (e->event_type) {
   case ROTATE_EVENT:
     e->event.rotate.position = zm_int(r, 8);
@@ -610,7 +707,7 @@ static inline bool zm_read_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
     break;
   case QUERY_EVENT:
   case QUERY_COMPRESSED_EVENT:
-    zm_query_event(e, r);
+    zm_query_event(e, r, unpack);
     break;
   case FORMAT_DESCRIPTION_EVENT:
     zm_format_event(e, r);
@@ -655,11 +752,7 @@ static inline bool zm_read_event(MARIADB_RPL_EVENT *e, ZmReader *r) {
     break;
   }
   default:
-    if ((e->event_type >= WRITE_ROWS_EVENT_V1 &&
-         e->event_type <= DELETE_ROWS_EVENT_V1) ||
-        (e->event_type >= WRITE_ROWS_EVENT && e->event_type <= DELETE_ROWS_EVENT) ||
-        (e->event_type >= WRITE_ROWS_COMPRESSED_EVENT_V1 &&
-         e->event_type <= DELETE_ROWS_COMPRESSED_EVENT)) {
+    if (zm_has_rows(e->event_type)) {
       zm_rows_event(e, r);
     }
     break;
@@ -677,6 +770,45 @@ static inline bool zm_has_checksum(MARIADB_RPL *r, const unsigned char *data,
     return true;
   }
   return r->checksums;
+}
+
+/* In the semi-synchronous mode, two bytes before an event tell whether the server waits
+ * for an answer. */
+static inline bool zm_read_mark(MARIADB_RPL *r, const unsigned char **data,
+                                size_t *size) {
+  enum { MARK = 0xef };
+
+  const unsigned char *at = *data;
+  if (!r->semi_sync || *size < 2 || at[0] != MARK) {
+    return false;
+  }
+  *data += 2;
+  *size -= 2;
+  return at[1] == 1;
+}
+
+/* The file that the next events are in. */
+static inline bool zm_follow(MARIADB_RPL *r, const MARIADB_STRING *name) {
+  char *own = zm_copy(name->str ? name->str : "", name->length);
+  if (own) {
+    free(r->file);
+    r->log.file_name = r->file = own;
+    r->log.file_name_length = name->length;
+  }
+  return own != NULL;
+}
+
+/* Tell the server that the reader has every event up to this position. */
+static inline bool zm_confirm(MARIADB_RPL *r, unsigned int position) {
+  enum { MARK = 0xef };
+
+  MYSQL *m = r->client;
+  const char *name = r->log.file_name ? r->log.file_name : "";
+  ZsqlBuffer *b = zm_command(m, MARK);
+  zm_put_int(b, position, 8);
+  zsql_put(b, name, r->log.file_name_length);
+  /* The server counts its next packets from this one. */
+  return zm_send(m) == NET_ASYNC_COMPLETE;
 }
 
 static inline MARIADB_RPL_EVENT *mariadb_rpl_fetch(MARIADB_RPL *r,
@@ -701,10 +833,12 @@ static inline MARIADB_RPL_EVENT *mariadb_rpl_fetch(MARIADB_RPL *r,
   zsql_pool_free(&e->memroot);
   memset(e, 0, sizeof *e);
   size_t size = r->log.size - 1;
+  const unsigned char *sent = r->log.buffer + 1;
+  bool confirm = zm_read_mark(r, &sent, &size);
   unsigned char *data = zsql_pool_take(&e->memroot, size + 1);
   bool good = data != NULL;
   if (good) {
-    memcpy(data, r->log.buffer + 1, size);
+    memcpy(data, sent, size);
     data[size] = 0;
     ZmReader p = zm_reader(data, size);
     e->timestamp = (unsigned int)zm_int(&p, 4);
@@ -727,7 +861,7 @@ static inline MARIADB_RPL_EVENT *mariadb_rpl_fetch(MARIADB_RPL *r,
       data[size] = 0;
       p = zm_reader(p.at, size - HEADER);
     }
-    good = good && zm_read_event(e, &p);
+    good = good && zm_read_event(e, &p, r->unpack);
   }
   if (!good) {
     zm_replica_fail(r, data ? 2027 : 2008);
@@ -738,7 +872,19 @@ static inline MARIADB_RPL_EVENT *mariadb_rpl_fetch(MARIADB_RPL *r,
     }
     return NULL;
   }
-  e->ok = 1;
-  return e;
+  if (e->event_type == ROTATE_EVENT && !zm_follow(r, &e->event.rotate.filename)) {
+    zm_replica_fail(r, 2008);
+  } else if (confirm && !zm_confirm(r, e->next_event_pos)) {
+    zm_replica_fail(r, mysql_errno(m));
+  } else {
+    e->ok = 1;
+    return e;
+  }
+  if (event) {
+    zsql_pool_free(&e->memroot);
+  } else {
+    mariadb_free_rpl_event(e);
+  }
+  return NULL;
 }
 #endif

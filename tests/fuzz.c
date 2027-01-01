@@ -390,6 +390,20 @@ static void files(MYSQL *m) {
 }
 
 static void change_much(MYSQL *m) {
+  /* These change the rows and events of MariaDB only. */
+  query(m, "SET GLOBAL binlog_row_metadata = 'FULL'");
+  query(
+      m,
+      "CREATE OR REPLACE TABLE kinds (a TINYINT, b BIGINT UNSIGNED, c DECIMAL(20, 9), "
+      "d DOUBLE, e FLOAT, f BIT(12), g YEAR, h DATE, i TIME(2), j TIMESTAMP(6) NULL, "
+      "k CHAR(9), l BINARY(3), m VARCHAR(300), n SET('p', 'q'), o MEDIUMBLOB, "
+      "p VARCHAR(300) COMPRESSED, q TEXT COMPRESSED, r UUID)");
+  query(m, "INSERT INTO kinds VALUES (-1, 2, -3.5, 4, 5, 6, 2007, '2008-09-10', "
+           "'-11:12:13.14', '2015-01-06 17:18:19.2', 'twenty', 'abc', 'text', 'p,q', "
+           "'blob', REPEAT('packed', 40), REPEAT('more', 40), UUID())");
+  query(m, "SET SESSION binlog_row_image = 'MINIMAL'");
+  query(m, "UPDATE kinds SET a = 2, q = NULL");
+  query(m, "SET SESSION binlog_row_image = 'FULL'");
   query(m, "CREATE OR REPLACE TABLE fuzzed (id INT PRIMARY KEY, t TEXT, d DATETIME(3), "
            "e ENUM('a', 'b'))");
   query(m, "INSERT INTO fuzzed VALUES (1, 'one', NOW(3), 'a'), (2, NULL, NULL, 'b')");
@@ -418,6 +432,24 @@ static void reading_log(MYSQL *m) {
 
 static void look_string(MARIADB_STRING text) {
   look(text.str, text.length);
+}
+
+static void look_rows(const MARIADB_RPL_ROW *row) {
+  for (; row; row = row->next) {
+    for (uint32_t i = 0; i < row->column_count; i++) {
+      const MARIADB_RPL_VALUE *v = &row->columns[i];
+      bool text = v->field_type == MYSQL_TYPE_VARCHAR ||
+                  v->field_type == MYSQL_TYPE_BIT ||
+                  v->field_type == MYSQL_TYPE_NEWDECIMAL ||
+                  (v->field_type >= MYSQL_TYPE_TINY_BLOB &&
+                   v->field_type <= MYSQL_TYPE_GEOMETRY);
+      if (!v->is_null && text) {
+        look_string(v->val.str);
+      } else {
+        look(&v->val, sizeof v->val);
+      }
+    }
+  }
 }
 
 static void look_event(MARIADB_RPL_EVENT *e) {
@@ -473,19 +505,27 @@ static void look_event(MARIADB_RPL_EVENT *e) {
 
 static void replica(MYSQL *m) {
   MARIADB_RPL *r = mariadb_rpl_init(m);
-  MARIADB_RPL_EVENT *e;
+  MARIADB_RPL_EVENT *e, *table = NULL;
   change_much(m);
   mariadb_rpl_optionsv(r, MARIADB_RPL_SERVER_ID, 77u);
   mariadb_rpl_optionsv(r, MARIADB_RPL_START, 4ul);
   mariadb_rpl_optionsv(r, MARIADB_RPL_FLAGS,
                        MARIADB_RPL_BINLOG_DUMP_NON_BLOCK |
                            MARIADB_RPL_BINLOG_SEND_ANNOTATE_ROWS);
+  mariadb_rpl_optionsv(r, MARIADB_RPL_UNCOMPRESS, 1u);
   if (!mariadb_rpl_open(r)) {
     while ((e = mariadb_rpl_fetch(r, NULL))) {
       look_event(e);
+      if (e->event_type == TABLE_MAP_EVENT) {
+        mariadb_free_rpl_event(table);
+        table = e;
+        continue;
+      }
+      look_rows(mariadb_rpl_extract_rows(r, table, e));
       mariadb_free_rpl_event(e);
     }
   }
+  mariadb_free_rpl_event(table);
   look_text(mariadb_rpl_error(r));
   mariadb_rpl_close(r);
 }

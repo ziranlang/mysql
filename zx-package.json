@@ -12,8 +12,8 @@
       "mysql.h", "mysql/client_plugin.h", "client/async.h", "client/channel.h", "client/charset.h",
       "client/client.h", "client/connect.h", "client/connection.h", "client/convert.h", "client/digest.h",
       "client/escape.h", "client/files.h", "client/log.h", "client/login.h", "client/mariadb.h",
-      "client/plugins.h", "client/query.h", "client/replica.h", "client/statement.h", "client/types.h",
-      "client/value.h", "client/wire.h", "host.h", "host.c"
+      "client/plugins.h", "client/query.h", "client/replica.h", "client/rows.h", "client/statement.h", "client/texts.h",
+      "client/types.h", "client/value.h", "client/wire.h", "host.h", "host.c"
     ]
   },
   "assets": ["LICENSE"]

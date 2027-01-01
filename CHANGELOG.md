@@ -3,7 +3,8 @@
 ## [Unreleased]
 
 - Use the shared SQL core for buffers, result memory, number text and the calls to the computer.
-- Add `mysql_get_server_name`, and `mariadb_convert_string` with the error of MariaDB's standard build.
+- Read the values of rows in the binary log with `mariadb_rpl_extract_rows`, unpack compressed events, and confirm transactions in the semi-synchronous mode.
+- Convert texts between character sets with `mariadb_convert_string`, and add `mysql_get_server_name`.
 - Connect to MariaDB and MySQL servers with Ziran's own client. It replaces libmysqlclient, which programs no longer need.
 - Sign in with ed25519 and PARSEC, let a server prove itself with the password, and check certificate fingerprints.
 - Add MariaDB's API: nonblocking calls with `_start` and `_cont`, bulk statements, connection texts, field types and binary log events.

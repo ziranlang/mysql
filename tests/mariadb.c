@@ -464,11 +464,13 @@ static void information(MYSQL *m) {
   printf("charset %s\n", cs->csname);
   char converted[8] = "same";
   size_t from = 2, to = sizeof converted;
-  int error = 0;
-  MARIADB_CHARSET_INFO latin1 = *cs, utf8 = *cs;
-  CHECK(mariadb_convert_string("\xe9", &from, &latin1, converted, &to, &utf8, &error) ==
-        (size_t)-1);
-  CHECK(error == ENOTSUP && !strcmp(converted, "same"));
+  int error = 99;
+  MARIADB_CHARSET_INFO *latin1 = mariadb_get_charset_by_name("latin1");
+  CHECK(mariadb_convert_string("\xe9", &from, latin1, converted, &to,
+                               (MARIADB_CHARSET_INFO *)cs, &error) == 3);
+  CHECK(!error && !from && to == 5 && !memcmp(converted, "\xc3\xa9", 3));
+  CHECK(latin1->number == 8 && mariadb_get_charset_by_name("utf8mb4")->number == 45);
+  CHECK(!mariadb_get_charset_by_name("unknown"));
   CHECK(mariadb_get_infov(m, (enum mariadb_value)999, &text));
   CHECK(!mysql_query(m, "SELECT CAST('[1]' AS JSON) IS NULL, "
                         "JSON_EXTRACT('{\"a\":[1]}', '$.a'), "
@@ -560,7 +562,7 @@ static void replica(void) {
   char file[100];
   snprintf(file, sizeof file, "%s", row[0]);
   mysql_free_result(res);
-  MARIADB_RPL *rpl = mariadb_rpl_init(m);
+  MARIADB_RPL *rpl = mariadb_rpl_init_ex(m, 2);
   uint32_t id = 0;
   CHECK(!mariadb_rpl_optionsv(rpl, MARIADB_RPL_SERVER_ID, 77));
   CHECK(!mariadb_rpl_optionsv(rpl, MARIADB_RPL_FILENAME, file, strlen(file)));
@@ -570,8 +572,8 @@ static void replica(void) {
   CHECK(!mariadb_rpl_optionsv(rpl, MARIADB_RPL_FLAGS,
                               MARIADB_RPL_BINLOG_DUMP_NON_BLOCK |
                                   MARIADB_RPL_BINLOG_SEND_ANNOTATE_ROWS));
-  CHECK(mariadb_rpl_optionsv(rpl, MARIADB_RPL_SEMI_SYNC, 1));
-  printf("semi-sync: %u %s\n", mariadb_rpl_errno(rpl), mariadb_rpl_error(rpl));
+  CHECK(mariadb_rpl_optionsv(rpl, (enum mariadb_rpl_option)99, 1));
+  printf("unknown option: %u %s\n", mariadb_rpl_errno(rpl), mariadb_rpl_error(rpl));
   CHECK(!mariadb_rpl_get_optionsv(rpl, MARIADB_RPL_SERVER_ID, &id) && id == 77);
   if (mariadb_rpl_open(rpl)) {
     printf("open: %u %s\n", mariadb_rpl_errno(rpl), mariadb_rpl_error(rpl));

@@ -42,7 +42,7 @@ WANTED = {
               'lib/plugin/dialog_examples.so', 'lib/plugin/parsec.so', 'lib/plugin/qa_auth_interface.so'),
     MYSQL: ('LICENSE', 'bin/mysqld', 'include/', 'lib/libmysqlclient.so', 'lib/private/', 'share/charsets/',
             'share/english/', 'share/messages', 'lib/plugin/auth_socket.so',
-            'lib/plugin/component_query_attributes.so'),
+            'lib/plugin/component_query_attributes.so', 'lib/plugin/semisync_source.so'),
 }
 
 

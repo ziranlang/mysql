@@ -106,16 +106,13 @@ static inline const char *mysql_get_server_name(MYSQL *m) {
   return m->mariadb ? "MariaDB" : "MySQL";
 }
 
-/* Deprecated. MariaDB's library converts no text either, unless it is built for it. */
-static inline size_t mariadb_convert_string(const char *from, size_t *from_size,
-                                            MARIADB_CHARSET_INFO *from_charset,
-                                            char *to, size_t *to_size,
-                                            MARIADB_CHARSET_INFO *to_charset,
-                                            int *error) {
-  (void)from, (void)from_size, (void)from_charset;
-  (void)to, (void)to_size, (void)to_charset;
-  *error = ENOTSUP;
-  return (size_t)-1;
+/* A character set of the servers with its usual collation in MariaDB, or NULL. */
+static inline MARIADB_CHARSET_INFO *mariadb_get_charset_by_name(const char *name) {
+  const MY_CHARSET_INFO *found = zm_charset_named(name);
+  const MY_CHARSET_INFO *last =
+      &zm_charsets[sizeof zm_charsets / sizeof *zm_charsets - 1];
+  found = found && !strcmp(found->csname, last->csname) ? last : found;
+  return (MARIADB_CHARSET_INFO *)(uintptr_t)found;
 }
 
 /* Let everything that uses the connection fail, also in another thread. */

@@ -24,9 +24,9 @@ CHECKS = ['-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=undefine
 PROGRAMS = {
     'offline': ['client', 'options', 'trace', 'statements', 'results', 'step'],
     'MySQL': ['connection', 'queries', 'prepared', 'plugins', 'files', 'convert', 'transport', 'mishaps', 'choices',
-              'config', 'escape', 'service'],
+              'config', 'escape', 'service', 'rows', 'texts'],
     'MariaDB': ['queries', 'prepared', 'plugins', 'files', 'convert', 'transport', 'mishaps', 'choices',
-                'config', 'escape', 'mariadb', 'signin', 'service'],
+                'config', 'escape', 'mariadb', 'signin', 'service', 'rows', 'texts'],
 }
 SERVERS = {'offline': lambda: nullcontext({}), 'MySQL': mysql.server, 'MariaDB': mariadb.server}
 

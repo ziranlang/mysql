@@ -4,4 +4,6 @@
 /* The whole client. */
 #include "mariadb.h"
 #include "replica.h"
+#include "rows.h"
+#include "texts.h"
 #endif

@@ -26,6 +26,8 @@ int main(void) {
   if (m != &storage) {
     return 2;
   }
+  /* It writes nothing, like the release builds of other clients. */
+  mysql_debug("d:t:O,/none/client.trace");
   status(m, 0);
 
   enum mysql_option strings[] = {MYSQL_READ_DEFAULT_FILE,

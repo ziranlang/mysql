@@ -101,6 +101,23 @@ static inline bool mariadb_connection(MYSQL *m) {
   return m->mariadb;
 }
 
+/* The kind of the server: MariaDB or MySQL. */
+static inline const char *mysql_get_server_name(MYSQL *m) {
+  return m->mariadb ? "MariaDB" : "MySQL";
+}
+
+/* Deprecated. MariaDB's library converts no text either, unless it is built for it. */
+static inline size_t mariadb_convert_string(const char *from, size_t *from_size,
+                                            MARIADB_CHARSET_INFO *from_charset,
+                                            char *to, size_t *to_size,
+                                            MARIADB_CHARSET_INFO *to_charset,
+                                            int *error) {
+  (void)from, (void)from_size, (void)from_charset;
+  (void)to, (void)to_size, (void)to_charset;
+  *error = ENOTSUP;
+  return (size_t)-1;
+}
+
 /* Let everything that uses the connection fail, also in another thread. */
 static inline int mariadb_cancel(MYSQL *m) {
   int64_t at[ZM_SLOTS] = {m ? ZM_AT(&m->link.socket) : 0};
@@ -250,7 +267,7 @@ static inline bool zm_text_value(MYSQL *m, enum mariadb_value value, const char 
     *to = m->db;
     return true;
   case MARIADB_CONNECTION_SERVER_TYPE:
-    *to = m->mariadb ? "MariaDB" : "MySQL";
+    *to = mysql_get_server_name(m);
     return true;
   case MARIADB_CONNECTION_SERVER_VERSION:
     *to = m->server_version;

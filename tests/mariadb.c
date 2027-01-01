@@ -451,6 +451,7 @@ static void information(MYSQL *m) {
   CHECK(!mariadb_get_infov(m, MARIADB_CONNECTION_USER, &text));
   printf("user %s", text);
   CHECK(!mariadb_get_infov(m, MARIADB_CONNECTION_SERVER_TYPE, &text));
+  CHECK(!strcmp(text, mysql_get_server_name(m)));
   printf(" on %s", text);
   CHECK(!mariadb_get_infov(m, MARIADB_CONNECTION_SCHEMA, &text));
   printf(" in %s", text);
@@ -461,6 +462,13 @@ static void information(MYSQL *m) {
   CHECK(!mariadb_get_infov(NULL, MARIADB_CHARSET_NAME, &cs, "latin1"));
   CHECK(!mariadb_get_info(m, MARIADB_CONNECTION_MARIADB_CHARSET_INFO, &cs));
   printf("charset %s\n", cs->csname);
+  char converted[8] = "same";
+  size_t from = 2, to = sizeof converted;
+  int error = 0;
+  MARIADB_CHARSET_INFO latin1 = *cs, utf8 = *cs;
+  CHECK(mariadb_convert_string("\xe9", &from, &latin1, converted, &to, &utf8, &error) ==
+        (size_t)-1);
+  CHECK(error == ENOTSUP && !strcmp(converted, "same"));
   CHECK(mariadb_get_infov(m, (enum mariadb_value)999, &text));
   CHECK(!mysql_query(m, "SELECT CAST('[1]' AS JSON) IS NULL, "
                         "JSON_EXTRACT('{\"a\":[1]}', '$.a'), "

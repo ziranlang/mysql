@@ -82,7 +82,7 @@ Both kinds work and can be mixed with blocking calls on other connections. The f
 - `MYSQL_FIELD.max_length` of a stored prepared result has the exact length of dates and times.
 - Bound results keep the sign of negative times, report an unsigned number that does not fit a signed buffer, and give type -1 for an invalid date. A number that is too long for a text buffer is cut and reported.
 - `MY_CHARSET_INFO.state` is always 0.
-- `mariadb_convert_string`, `mariadb_rpl_extract_rows` and `mysql_get_server_name` are missing. The first is deprecated and the documentation does not describe the others well enough. The binary log reader has no semisynchronous mode and does not unpack compressed events.
+- `mariadb_convert_string` is deprecated and always fails with `ENOTSUP`, as in MariaDB's standard build. `mariadb_rpl_extract_rows` is missing, because the documentation does not describe its result. The binary log reader has no semisynchronous mode and does not unpack compressed events.
 - `mariadb_get_infov` does not know the values for the error table and for certificate details.
 
 ## Tests

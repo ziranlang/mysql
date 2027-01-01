@@ -5,23 +5,23 @@
 #include "channel.h"
 
 /* Read a whole file as text with a zero byte after it. Returns 0 or an error number. */
-static inline int zm_read_file(const char *path, ZmBuffer *to) {
+static inline int zm_read_file(const char *path, ZsqlBuffer *to) {
   enum { MOST = 16 << 20 };
 
   ZmHandle file;
-  int64_t at[ZM_SLOTS] = {ZM_AT(&file), ZM_AT(path)}, count;
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&file), ZSQL_ADDRESS(path)}, count;
   memset(&file, 0, sizeof file);
   int64_t failed = zm_host(ZM_OP_FILE_OPEN, at);
   if (failed) {
     return (int)failed;
   }
   do {
-    unsigned char *room = zm_room(to, ZM_CHUNK);
-    int64_t read[ZM_SLOTS] = {ZM_AT(&file), ZM_AT(room), ZM_CHUNK - 1};
+    unsigned char *room = zsql_room(to, ZM_CHUNK);
+    int64_t read[ZM_SLOTS] = {ZSQL_ADDRESS(&file), ZSQL_ADDRESS(room), ZM_CHUNK - 1};
     count = room && to->size < MOST ? zm_host(ZM_OP_FILE_READ, read) : -1;
     to->size += count > 0 ? (size_t)count : 0;
   } while (count > 0);
-  at[0] = ZM_AT(&file);
+  at[0] = ZSQL_ADDRESS(&file);
   zm_host(ZM_OP_FILE_CLOSE, at);
   zm_put_int(to, 0, 1);
   return to->failed ? -1 : (int)-count;
@@ -30,13 +30,13 @@ static inline int zm_read_file(const char *path, ZmBuffer *to) {
 /* A text about the computer. The caller frees it. */
 static inline char *zm_about(int what) {
   int64_t at[ZM_SLOTS] = {what};
-  return ZM_POINTER(char *, zm_host(ZM_OP_ABOUT, at));
+  return ZSQL_POINTER(char *, zm_host(ZM_OP_ABOUT, at));
 }
 
 /* The computer's text for the number of an error. The caller frees it. */
 static inline char *zm_about_error(int number) {
   int64_t at[ZM_SLOTS] = {ZM_ABOUT_ERROR, number};
-  return ZM_POINTER(char *, zm_host(ZM_OP_ABOUT, at));
+  return ZSQL_POINTER(char *, zm_host(ZM_OP_ABOUT, at));
 }
 
 /* ---- option files ---- */
@@ -225,7 +225,7 @@ static inline bool zm_is_group(const MYSQL *m, const char *name) {
 static inline int zm_option_file(MYSQL *m, const char *path, int depth) {
   enum { DEEPEST = 10 };
 
-  ZmBuffer file = {0};
+  ZsqlBuffer file = {0};
   int failed = zm_read_file(path, &file);
   bool active = false;
   for (char *line = (char *)file.data, *next; !failed && line; line = next) {
@@ -244,8 +244,8 @@ static inline int zm_option_file(MYSQL *m, const char *path, int depth) {
       active = zm_is_group(m, zm_trim(line + 1));
     } else if (!strncmp(line, "!includedir", 11) && depth < DEEPEST) {
       const char *folder = zm_trim(line + 11);
-      int64_t at[ZM_SLOTS] = {ZM_AT(folder)};
-      char *names = ZM_POINTER(char *, zm_host(ZM_OP_FOLDER, at));
+      int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(folder)};
+      char *names = ZSQL_POINTER(char *, zm_host(ZM_OP_FOLDER, at));
       for (char *name = names, *after; name && *name; name = after) {
         after = strchr(name, '\n');
         *after++ = 0;
@@ -274,7 +274,7 @@ static inline int zm_option_file(MYSQL *m, const char *path, int depth) {
       failed = zm_named_option(m, name, value);
     }
   }
-  zm_drop(&file);
+  zsql_drop(&file);
   return failed;
 }
 
@@ -295,7 +295,7 @@ static inline int zm_connection_string(MYSQL *m, const char *text) {
       *c = *c == '_' ? '-' : *c;
     }
     failed = *name ? zm_named_option(m, name, value) : 0;
-    zm_wipe(name, size);
+    zsql_wipe(name, size);
     free(name);
   }
   return failed;

@@ -50,7 +50,7 @@ static inline int zx_mysql_wait(MYSQL *m, int events) {
   int wanted = (events & MYSQL_WAIT_READ ? ZM_READABLE : 0) |
                (events & MYSQL_WAIT_WRITE ? ZM_WRITABLE : 0);
   int64_t limit = events & MYSQL_WAIT_TIMEOUT ? m->link.patience : -1;
-  int64_t at[ZM_SLOTS] = {ZM_AT(&m->link.socket), wanted, limit};
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&m->link.socket), wanted, limit};
   int64_t ready = zm_host(ZM_OP_WAIT, at);
   return ready <= 0 ? MYSQL_WAIT_TIMEOUT
                     : (ready & ZM_READABLE ? MYSQL_WAIT_READ : 0) |

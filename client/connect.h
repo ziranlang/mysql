@@ -46,9 +46,10 @@ static inline ZmStatus zm_open(MYSQL *m) {
   ZM_BEGIN(l->at_try);
   l->connecting = CONNECT_STAGE_NET_BEGIN_CONNECT;
   {
-    int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket), g->socket ? ZM_KIND_UNIX : ZM_KIND_TCP,
-                            ZM_AT(g->socket ? g->socket : g->host), g->port,
-                            ZM_AT(zm_text_of(m, MYSQL_OPT_BIND))};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket),
+                            g->socket ? ZM_KIND_UNIX : ZM_KIND_TCP,
+                            ZSQL_ADDRESS(g->socket ? g->socket : g->host), g->port,
+                            ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_BIND))};
     result = zm_host(ZM_OP_CONNECT, at);
   }
   l->open = true;
@@ -56,7 +57,7 @@ static inline ZmStatus zm_open(MYSQL *m) {
   l->connecting = CONNECT_STAGE_NET_WAIT_CONNECT;
   while (result == ZM_WAIT_WRITE) {
     ZM_PLACE(l->at_try);
-    int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket)};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket)};
     result = zm_host(ZM_OP_CONNECTED, at);
     status = result == ZM_WAIT_WRITE ? zm_wait(m, ZM_WAIT_WRITE) : NET_ASYNC_COMPLETE;
     if (status == NET_ASYNC_NOT_READY) {
@@ -67,13 +68,13 @@ static inline ZmStatus zm_open(MYSQL *m) {
     }
   }
   if (result) {
-    int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket)};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket)};
     zm_host(ZM_OP_PROBLEM, at);
-    free(ZM_POINTER(char *, at[1]));
+    free(ZSQL_POINTER(char *, at[1]));
     ZM_LEAVE(l->at_try, zm_unreachable(m, at[0]));
   }
   if (m->proxy) {
-    unsigned char *to = zm_room(zm_compose(m), m->proxy_size);
+    unsigned char *to = zsql_room(zm_compose(m), m->proxy_size);
     if (!to) {
       ZM_LEAVE(l->at_try, zm_refuse(m, 2008));
     }
@@ -232,12 +233,12 @@ static inline ZmStatus zm_connect(MYSQL *m) {
 /* Whether the server ended the connection while nobody used it. */
 static inline bool zm_is_gone(MYSQL *m) {
   ZmLink *l = &m->link;
-  int64_t wait[ZM_SLOTS] = {ZM_AT(&l->socket), ZM_READABLE, 0};
+  int64_t wait[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket), ZM_READABLE, 0};
   if (!zm_host(ZM_OP_WAIT, wait)) {
     return false;
   }
   unsigned char byte;
-  int64_t read[ZM_SLOTS] = {ZM_AT(&l->socket), ZM_AT(&byte), 1};
+  int64_t read[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket), ZSQL_ADDRESS(&byte), 1};
   /* Nothing can arrive now but the reason for the end. */
   return zm_host(ZM_OP_READ, read) != ZM_WAIT_READ;
 }
@@ -291,11 +292,11 @@ static inline const char *zm_socket(MYSQL *m, const char *path) {
   path = zm_or(path, getenv("MYSQL_UNIX_PORT"));
   for (size_t i = 0; !path && i < sizeof usual / sizeof *usual; i++) {
     ZmHandle file;
-    int64_t at[ZM_SLOTS] = {ZM_AT(&file), ZM_AT(usual[i])};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&file), ZSQL_ADDRESS(usual[i])};
     memset(&file, 0, sizeof file);
     /* A socket cannot be opened as a file, but one that is missing fails otherwise. */
     path = zm_host(ZM_OP_FILE_OPEN, at) == ENOENT ? NULL : usual[i];
-    at[0] = ZM_AT(&file);
+    at[0] = ZSQL_ADDRESS(&file);
     zm_host(ZM_OP_FILE_CLOSE, at);
   }
   return path ? path : usual[0];
@@ -440,10 +441,10 @@ static inline MYSQL *mysql_real_connect_dns_srv(MYSQL *m, const char *name,
                                                 const char *db, unsigned long flags) {
   enum { MOST = 64 };
 
-  int64_t at[ZM_SLOTS] = {ZM_AT(name)};
-  char *lines = name ? ZM_POINTER(char *, zm_host(ZM_OP_SERVICE, at)) : NULL;
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(name)};
+  char *lines = name ? ZSQL_POINTER(char *, zm_host(ZM_OP_SERVICE, at)) : NULL;
   ZmService *all = calloc(MOST, sizeof *all);
-  ZmBuffer hosts = {0};
+  ZsqlBuffer hosts = {0};
   size_t count = 0;
   for (char *line = lines; all && line && *line && count < MOST;) {
     ZmService *s = &all[count];
@@ -465,7 +466,7 @@ static inline MYSQL *mysql_real_connect_dns_srv(MYSQL *m, const char *name,
     size_t i = zm_choose_service(all, count);
     char text[300];
     int size = snprintf(text, sizeof text, "%s:%u,", all[i].host, all[i].port);
-    zm_put(&hosts, text, (size_t)size);
+    zsql_put(&hosts, text, (size_t)size);
     all[i] = all[--count];
   }
   free(all);
@@ -479,7 +480,7 @@ static inline MYSQL *mysql_real_connect_dns_srv(MYSQL *m, const char *name,
     result = mysql_real_connect(m, (const char *)hosts.data, user, password, db, 0,
                                 NULL, flags);
   }
-  zm_drop(&hosts);
+  zsql_drop(&hosts);
   return result;
 }
 
@@ -568,7 +569,7 @@ static inline int mysql_ping(MYSQL *m) {
 /* ---- TLS of the connection ---- */
 
 static inline int64_t zm_peer(MYSQL *m, int kind, int64_t *size) {
-  int64_t at[ZM_SLOTS] = {ZM_AT(&m->link.socket), kind};
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&m->link.socket), kind};
   if (!m->link.secure) {
     return 0;
   }
@@ -581,13 +582,13 @@ static inline int64_t zm_peer(MYSQL *m, int kind, int64_t *size) {
 
 /* The descriptor of the socket, or -1. */
 static inline my_socket mysql_get_socket(const MYSQL *m) {
-  int64_t at[ZM_SLOTS] = {ZM_AT(&m->link.socket), ZM_PEER_DESCRIPTOR};
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&m->link.socket), ZM_PEER_DESCRIPTOR};
   return m->link.open ? (my_socket)zm_host(ZM_OP_PEER, at) : -1;
 }
 
 static inline const char *mysql_get_ssl_cipher(MYSQL *m) {
   free(m->cipher);
-  m->cipher = ZM_POINTER(char *, zm_peer(m, ZM_PEER_CIPHER, NULL));
+  m->cipher = ZSQL_POINTER(char *, zm_peer(m, ZM_PEER_CIPHER, NULL));
   return m->cipher;
 }
 
@@ -603,7 +604,7 @@ static inline void *mysql_get_ssl_session_data(MYSQL *m, unsigned int ticket,
     /* The client keeps only the newest one. */
     return NULL;
   }
-  char *data = ZM_POINTER(char *, zm_peer(m, ZM_PEER_SESSION, &size));
+  char *data = ZSQL_POINTER(char *, zm_peer(m, ZM_PEER_SESSION, &size));
   if (length) {
     *length = (unsigned int)size;
   }

@@ -149,7 +149,7 @@ static inline void mysql_debug(const char *options) {
 
 /* Ask for a password on the terminal. The caller frees it. */
 static inline char *get_tty_password(const char *question) {
-  int64_t at[ZM_SLOTS] = {ZM_AT(question)};
-  return ZM_POINTER(char *, zm_host(ZM_OP_PASSWORD, at));
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(question)};
+  return ZSQL_POINTER(char *, zm_host(ZM_OP_PASSWORD, at));
 }
 #endif

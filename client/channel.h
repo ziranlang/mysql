@@ -52,12 +52,12 @@ static inline int64_t zm_now(void) {
 static inline void zm_disconnect(MYSQL *m) {
   ZmLink *l = &m->link;
   if (l->open) {
-    int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket)};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket)};
     zm_host(ZM_OP_CLOSE, at);
   }
-  zm_drop(&l->out);
-  zm_drop(&l->in);
-  zm_drop(&l->frames);
+  zsql_drop(&l->out);
+  zsql_drop(&l->in);
+  zsql_drop(&l->frames);
   l->open = l->secure = l->local = l->expired = false;
   l->sent = l->from = l->next = l->joined = l->frames_from = 0;
   l->sequence = l->frame = 0;
@@ -115,21 +115,21 @@ static inline ZmStatus zm_wait(MYSQL *m, int64_t need) {
     }
     return zm_late(m);
   }
-  int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket), events, limit};
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket), events, limit};
   return zm_host(ZM_OP_WAIT, at) > 0 ? NET_ASYNC_COMPLETE : zm_late(m);
 }
 
 /* ---- reading ---- */
 
 /* Get at least one more byte from the socket. */
-static inline ZmStatus zm_fill(MYSQL *m, ZmBuffer *to) {
+static inline ZmStatus zm_fill(MYSQL *m, ZsqlBuffer *to) {
   ZmLink *l = &m->link;
   for (;;) {
-    unsigned char *room = zm_room(to, ZM_CHUNK);
+    unsigned char *room = zsql_room(to, ZM_CHUNK);
     if (!room) {
       return zm_lost(m, 2008);
     }
-    int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket), ZM_AT(room),
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket), ZSQL_ADDRESS(room),
                             (int64_t)(to->room - to->size)};
     int64_t count = zm_host(ZM_OP_READ, at);
     if (count > 0) {
@@ -176,10 +176,10 @@ static inline ZmStatus zm_more(MYSQL *m) {
   }
   for (;;) {
     size_t have = l->frames.size - l->frames_from;
-    const unsigned char *head = zm_at(&l->frames, l->frames_from);
+    const unsigned char *head = zsql_at(&l->frames, l->frames_from);
     if (have >= ZM_FRAME && have - ZM_FRAME >= zm_load(head, 3)) {
       size_t size = (size_t)zm_load(head, 3), plain = (size_t)zm_load(head + 4, 3);
-      unsigned char *to = zm_room(&l->in, plain ? plain : size);
+      unsigned char *to = zsql_room(&l->in, plain ? plain : size);
       if (!to) {
         return zm_lost(m, 2008);
       }
@@ -220,7 +220,7 @@ static inline ZmStatus zm_receive(MYSQL *m) {
   }
   for (;;) {
     size_t have = l->in.size - l->from;
-    unsigned char *start = zm_at(&l->in, l->from);
+    unsigned char *start = zsql_at(&l->in, l->from);
     if (have >= l->next + ZM_HEADER) {
       unsigned char *head = start + l->next;
       size_t size = (size_t)zm_load(head, 3);
@@ -321,10 +321,10 @@ static inline ZmStatus zm_reply(MYSQL *m) {
 /* ---- writing ---- */
 
 /* Begin a packet and return the buffer for its content. */
-static inline ZmBuffer *zm_compose(MYSQL *m) {
+static inline ZsqlBuffer *zm_compose(MYSQL *m) {
   ZmLink *l = &m->link;
   if (l->out.room > 1 << 20) {
-    zm_drop(&l->out);
+    zsql_drop(&l->out);
   }
   l->out.size = l->sent = 0;
   l->out.failed = l->packed = false;
@@ -333,18 +333,18 @@ static inline ZmBuffer *zm_compose(MYSQL *m) {
 }
 
 /* Begin the packet of a command. */
-static inline ZmBuffer *zm_command(MYSQL *m, int command) {
+static inline ZsqlBuffer *zm_command(MYSQL *m, int command) {
   ZmLink *l = &m->link;
   l->sequence = l->frame = 0;
   m->executed = NULL;
-  ZmBuffer *b = zm_compose(m);
+  ZsqlBuffer *b = zm_compose(m);
   zm_put_int(b, (uint64_t)command, 1);
   return b;
 }
 
 /* Put compressed frames around the packets. */
 static inline bool zm_pack_frames(ZmLink *l) {
-  ZmBuffer framed = {0};
+  ZsqlBuffer framed = {0};
   ZSTD_CCtx *c = l->compression == ZM_ZSTD ? ZSTD_createCCtx() : NULL;
   if (c) {
     ZSTD_CCtx_setParameter(c, ZSTD_c_compressionLevel, l->level);
@@ -355,7 +355,7 @@ static inline bool zm_pack_frames(ZmLink *l) {
     size_t plain = l->out.size - at, size = 0;
     plain = plain > ZM_LARGEST ? ZM_LARGEST : plain;
     const unsigned char *from = l->out.data + at;
-    unsigned char *to = zm_room(&framed, ZM_FRAME + plain);
+    unsigned char *to = zsql_room(&framed, ZM_FRAME + plain);
     if (!to) {
       break;
     }
@@ -393,10 +393,10 @@ static inline bool zm_pack_frames(ZmLink *l) {
   }
   ZSTD_freeCCtx(c);
   if (framed.failed) {
-    zm_drop(&framed);
+    zsql_drop(&framed);
     return false;
   }
-  zm_drop(&l->out);
+  zsql_drop(&l->out);
   l->out = framed;
   return true;
 }
@@ -407,7 +407,7 @@ static inline bool zm_pack(ZmLink *l) {
   size_t size = l->out.size - ZM_HEADER;
   size_t extra = l->out.failed ? 0 : size / ZM_LARGEST;
   if (extra) {
-    zm_room(&l->out, extra * ZM_HEADER);
+    zsql_room(&l->out, extra * ZM_HEADER);
   }
   if (l->out.failed) {
     return false;
@@ -438,7 +438,8 @@ static inline ZmStatus zm_send(MYSQL *m) {
     l->packed = true;
   }
   while (l->sent < l->out.size) {
-    int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket), ZM_AT(l->out.data + l->sent),
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket),
+                            ZSQL_ADDRESS(l->out.data + l->sent),
                             (int64_t)(l->out.size - l->sent)};
     int64_t count = zm_host(ZM_OP_WRITE, at);
     if (count > 0) {

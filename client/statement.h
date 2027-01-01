@@ -25,7 +25,7 @@ struct MYSQL_STMT {
   MYSQL_BIND *out;
   /* Rows that the client has, and the content of the present one. */
   int source;
-  ZmPool pool;
+  ZsqlPool pool;
   ZmRow *rows, *last, *at;
   uint64_t total;
   const unsigned char *row;
@@ -110,7 +110,7 @@ static inline void zm_stmt_leave(MYSQL_STMT *stmt) {
 }
 
 static inline void zm_forget_rows(MYSQL_STMT *stmt) {
-  zm_pool_free(&stmt->pool);
+  zsql_pool_free(&stmt->pool);
   stmt->rows = stmt->last = stmt->at = NULL;
   stmt->row = NULL;
   stmt->total = 0;
@@ -250,10 +250,10 @@ static inline ZmStatus zm_stmt_note(MYSQL *m) {
   return status;
 }
 
-static inline ZmBuffer *zm_stmt_compose(MYSQL_STMT *stmt, int command) {
+static inline ZsqlBuffer *zm_stmt_compose(MYSQL_STMT *stmt, int command) {
   ZmLink *l = &stmt->client->link;
   l->sequence_before = l->sequence;
-  ZmBuffer *b = zm_command(stmt->client, command);
+  ZsqlBuffer *b = zm_command(stmt->client, command);
   zm_put_int(b, stmt->id, 4);
   return b;
 }
@@ -445,9 +445,9 @@ static inline ZmStatus zm_send_long(MYSQL_STMT *stmt, unsigned int param,
   ZmLink *l = &m->link;
   ZM_BEGIN(l->at_stmt);
   if (!stmt->sent[param] || size) {
-    ZmBuffer *b = zm_stmt_compose(stmt, 0x18);
+    ZsqlBuffer *b = zm_stmt_compose(stmt, 0x18);
     zm_put_int(b, param, 2);
-    zm_put(b, data, (size_t)size);
+    zsql_put(b, data, (size_t)size);
     ZM_STEP(l->at_stmt, zm_stmt_note(m));
     stmt->sent[param] = true;
   }
@@ -492,7 +492,7 @@ static inline void zm_put_execute(MYSQL_STMT *stmt) {
   bool names = (m->client_flag & CLIENT_QUERY_ATTRIBUTES) != 0;
   const ZmAttributes *a = names ? stmt->named : NULL;
   unsigned int all = stmt->params + (a ? a->count : 0);
-  ZmBuffer *b = zm_stmt_compose(stmt, 0x17);
+  ZsqlBuffer *b = zm_stmt_compose(stmt, 0x17);
   zm_put_int(b, stmt->cursor | (names ? PARAMETER_COUNT_AVAILABLE : 0), 1);
   zm_put_int(b, 1, 4);
   if (names) {
@@ -550,7 +550,7 @@ static inline int zm_array_value(const MYSQL_STMT *stmt, const MYSQL_BIND *in,
 }
 
 static inline void zm_put_bulk(MYSQL_STMT *stmt) {
-  ZmBuffer *b = zm_stmt_compose(stmt, 0xfa);
+  ZsqlBuffer *b = zm_stmt_compose(stmt, 0xfa);
   zm_put_int(b, 128, 2);
   for (unsigned int i = 0; i < stmt->params; i++) {
     zm_put_type(b, &stmt->in[i]);
@@ -724,8 +724,8 @@ static inline bool mysql_stmt_bind_result(MYSQL_STMT *stmt, MYSQL_BIND *binds) {
 static inline bool zm_keep_row(MYSQL_STMT *stmt) {
   const ZmReader *r = &stmt->client->link.packet;
   size_t size = zm_left(r);
-  ZmRow *row = zm_pool_take(&stmt->pool, sizeof *row + sizeof(char *) +
-                                             sizeof(unsigned long) + size);
+  ZmRow *row = zsql_pool_take(&stmt->pool, sizeof *row + sizeof(char *) +
+                                               sizeof(unsigned long) + size);
   if (!row) {
     return false;
   }
@@ -776,7 +776,7 @@ static inline ZmStatus zm_fetch_more(MYSQL_STMT *stmt, unsigned long count) {
   if (!stmt->client) {
     ZM_LEAVE(l->at_cursor, NET_ASYNC_ERROR);
   }
-  zm_put(zm_command(m, 0x1c), data, sizeof data);
+  zsql_put(zm_command(m, 0x1c), data, sizeof data);
   ZM_STEP(l->at_cursor, zm_send(m));
   l->state = ZM_ROWS;
   m->reading = stmt;

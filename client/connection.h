@@ -7,10 +7,8 @@
 #include "../host.h"
 #include "types.h"
 #include "wire.h"
-#if !__STDC_HOSTED__ && !defined(__GNUC__) && !defined(__clang__) && !defined(_MSC_VER)
-#define ZM_GUEST
-#include <zx.h>
-#else
+#include "../../sql/call.h"
+#ifndef ZSQL_GUEST
 int64_t zm_host_call(int operation, int64_t *at);
 #endif
 
@@ -18,7 +16,7 @@ typedef enum net_async_status ZmStatus;
 
 /* Something that the host keeps for the client, in eight bytes. */
 typedef struct {
-#ifdef ZM_GUEST
+#ifdef ZSQL_GUEST
   zx_value value;
   int space;
 #else
@@ -26,17 +24,12 @@ typedef struct {
 #endif
 } ZmHandle;
 
-#define ZM_AT(p) ((int64_t)(uintptr_t)(p))
-#define ZM_POINTER(type, slot) ((type)(uintptr_t)(slot))
-
 static inline int64_t zm_host(int operation, int64_t *at) {
-#ifdef ZM_GUEST
-  zx_value args[2] = {zxv_number(operation), zxv_number((double)(uintptr_t)at)};
-  zxv_call(zxv_native("mysql.host"), zxv_array_from(args, 2));
+#ifdef ZSQL_GUEST
+  return zsql_native(zxv_native("mysql.host"), operation, at);
 #else
-  zm_host_call(operation, at);
+  return zm_host_call(operation, at);
 #endif
-  return at[0];
 }
 
 /* Options that add to earlier ones. */
@@ -75,14 +68,14 @@ typedef struct {
   ZmHandle socket;
   bool open, secure, local;
   /* The packets to write, of which the socket has taken SENT bytes. */
-  ZmBuffer out;
+  ZsqlBuffer out;
   size_t sent;
   bool packed;
   /* Bytes that arrived. The present packet begins at FROM. Its parts so far have JOINED
    * bytes, and the header of the following part is NEXT bytes after FROM. */
-  ZmBuffer in;
+  ZsqlBuffer in;
   size_t from, next, joined;
-  ZmBuffer frames;
+  ZsqlBuffer frames;
   size_t frames_from;
   unsigned char sequence, sequence_before, frame;
   /* The present packet comes again as the next one. */
@@ -151,7 +144,7 @@ struct st_mysql {
   ZmCall call;
   struct ZmLogin *login;
   /* The columns of a result that the program did not take yet. */
-  ZmPool pool;
+  ZsqlPool pool;
   MYSQL_FIELD *fields;
   uint64_t columns, got;
   bool metadata;
@@ -432,7 +425,7 @@ static inline void zm_unlist(MYSQL *m, enum mysql_option option, const char *tex
     }
     *at = l->next;
     m->attribute_bytes -= l->size;
-    zm_wipe(l->text, strlen(l->text));
+    zsql_wipe(l->text, strlen(l->text));
     free(l);
   }
 }

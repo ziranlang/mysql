@@ -38,16 +38,16 @@ static void host_end(int kind, void *data);
 #ifdef ZM_NATIVE
 int64_t zm_host_call(int operation, int64_t *at);
 
-static void *host_bytes(int64_t address, uint64_t size) {
+static void *engine_bytes(int64_t address, uint64_t size) {
   (void)size;
   return (void *)(intptr_t)address;
 }
 
-static const char *host_text(int64_t address) {
-  return host_bytes(address, 1);
+static const char *engine_text(int64_t address) {
+  return engine_bytes(address, 1);
 }
 
-static int64_t host_copy(const void *data, size_t size) {
+static int64_t engine_copy(const void *data, size_t size) {
   char *to = data ? malloc(size + 1) : NULL;
   if (to) {
     memcpy(to, data, size);
@@ -56,153 +56,50 @@ static int64_t host_copy(const void *data, size_t size) {
   return (int64_t)(intptr_t)to;
 }
 
-static bool host_keep(int64_t address, int kind, void *data) {
-  (void)kind;
-  *(void **)host_bytes(address, sizeof data) = data;
-  return true;
+static int64_t engine_copy_text(const char *text) {
+  return engine_copy(text, text ? strlen(text) : 0);
 }
 
-static void *host_find(int64_t address, int kind) {
+static void *object_pointer(int64_t address, int kind) {
   (void)kind;
-  return *(void **)host_bytes(address, sizeof(void *));
+  return *(void **)engine_bytes(address, sizeof(void *));
+}
+
+static void host_keep(int64_t address, int kind, void *data) {
+  (void)kind;
+  *(void **)engine_bytes(address, sizeof data) = data;
 }
 
 static void host_drop(int64_t address, int kind) {
-  void **place = host_bytes(address, sizeof *place);
+  void **place = engine_bytes(address, sizeof *place);
   if (*place) {
     host_end(kind, *place);
     *place = NULL;
   }
 }
 #else
-#include "zx/memory.h"
-#include "zx/runtime.h"
+#define BRIDGE_LIBRARY "mysql"
+#include "../sql/objects.h"
 
-/* A copy of a text of the program. */
-typedef struct HostText {
-  struct HostText *next;
-  char data[];
-} HostText;
-
-/* What a handle in the memory of the program holds until it ends. */
-typedef struct {
-  int kind;
-  void *data;
-} HostObject;
-
-/* The program that the present operation works for. */
-static _Thread_local ZxRuntime *host_runtime;
-static _Thread_local HostText *host_texts;
-
-static void host_forget_texts(void) {
-  while (host_texts) {
-    HostText *text = host_texts;
-    host_texts = text->next;
-    free(text);
+static int64_t object_end(EngineObject *o) {
+  if (o->pointer) {
+    host_end(o->kind, o->pointer);
+    o->pointer = NULL;
   }
+  return 0;
 }
 
-static _Noreturn void host_throw(const char *text) {
-  ZxValue error = zx_utf8(host_runtime, text);
-  host_forget_texts();
-  zx_throw(host_runtime, error);
-}
-
-/* SIZE bytes of the program's memory. They can move when it gets more memory. */
-static void *host_bytes(int64_t address, uint64_t size) {
-  ZxMemory *m = &host_runtime->memory;
-  if (!address) {
-    return NULL;
-  }
-  if (address < 0 || (uint64_t)address > m->size ||
-      size > m->size - (uint64_t)address) {
-    host_forget_texts();
-    zx_memory_trap(m);
-  }
-  return m->base + address;
-}
-
-/* A copy that lasts until the operation returns. */
-static const char *host_text(int64_t address) {
-  const char *view = host_bytes(address, 1);
-  if (!view) {
-    return NULL;
-  }
-  size_t space = (size_t)(host_runtime->memory.size - (uint64_t)address);
-  size_t size = strnlen(view, space);
-  /* A text without an end leaves the memory. */
-  host_bytes(address, (uint64_t)size + 1);
-  HostText *copy = malloc(sizeof *copy + size + 1);
-  if (!copy) {
-    host_throw("mysql.host is out of memory");
-  }
-  memcpy(copy->data, view, size + 1);
-  copy->next = host_texts;
-  host_texts = copy;
-  return copy->data;
-}
-
-/* Memory of the program with a copy and a zero byte after it, or 0. */
-static int64_t host_copy(const void *data, size_t size) {
-  uint32_t address = data && size < UINT32_MAX / 2
-                         ? zx_memory_alloc(&host_runtime->memory, (uint32_t)size + 1)
-                         : 0;
-  if (address) {
-    char *to = host_bytes(address, (uint64_t)size + 1);
-    memcpy(to, data, size);
-    to[size] = 0;
-  }
-  return address;
-}
-
-static void object_drop(void *data) {
-  HostObject *o = data;
-  if (o->data) {
-    host_end(o->kind, o->data);
-  }
-  free(o);
-}
-
-static const ZxClass host_class = {"mysql", object_drop, NULL};
-
-static HostObject *object_at(int64_t address, int kind) {
-  HostObject *o = host_bytes(address, 4)
-                      ? zx_userdata_data(zx_memory_load_value(&host_runtime->memory,
-                                                              (uint32_t)address),
-                                         &host_class)
-                      : NULL;
-  return o && o->kind == kind ? o : NULL;
-}
-
-static bool host_keep(int64_t address, int kind, void *data) {
-  HostObject *o = host_bytes(address, 4) ? malloc(sizeof *o) : NULL;
-  if (!o) {
-    host_end(kind, data);
-    return false;
-  }
-  *o = (HostObject){kind, data};
-  ZxValue handle = zx_userdata(host_runtime, &host_class, o, zx_void());
-  zx_memory_store_value(&host_runtime->memory, (uint32_t)address, handle);
-  return true;
-}
-
-static void *host_find(int64_t address, int kind) {
-  HostObject *o = object_at(address, kind);
-  return o ? o->data : NULL;
+static void host_keep(int64_t address, int kind, void *data) {
+  object_new(address, kind)->pointer = data;
 }
 
 static void host_drop(int64_t address, int kind) {
-  HostObject *o = object_at(address, kind);
-  if (o && o->data) {
-    host_end(kind, o->data);
-    o->data = NULL;
+  EngineObject *o = object_at(address, kind);
+  if (o) {
+    object_end(o);
   }
 }
 #endif
-
-static int64_t host_copy_text(const char *text) {
-  return host_copy(text, text ? strlen(text) : 0);
-}
 
 /* ---- sockets ---- */
 
@@ -357,7 +254,7 @@ static int64_t socket_find(Socket *s, const char *host, int port, const char *ow
 
 static void op_connect(int64_t *at) {
   Socket *s = calloc(1, sizeof *s);
-  const char *host = host_text(at[2]), *own = host_text(at[4]);
+  const char *host = engine_text(at[2]), *own = engine_text(at[4]);
   if (!s || !host) {
     free(s);
     at[0] = ZM_FAILED;
@@ -370,7 +267,7 @@ static void op_connect(int64_t *at) {
 }
 
 static Socket *socket_at(const int64_t *at) {
-  Socket *s = host_find(at[0], HOST_SOCKET);
+  Socket *s = object_pointer(at[0], HOST_SOCKET);
   return s && s->fd >= 0 ? s : NULL;
 }
 
@@ -533,11 +430,12 @@ static int tls_passphrase(char *buffer, int size, int writing, void *data) {
 
 static int64_t tls_files(Socket *s, const ZmSecure *in) {
   SSL_CTX *c = s->context;
-  const char *ca = host_text((int64_t)in->ca);
-  const char *ca_path = host_text((int64_t)in->ca_path);
-  const char *cert = host_text((int64_t)in->cert), *key = host_text((int64_t)in->key);
-  const char *crl = host_text((int64_t)in->crl);
-  const char *crl_path = host_text((int64_t)in->crl_path);
+  const char *ca = engine_text((int64_t)in->ca);
+  const char *ca_path = engine_text((int64_t)in->ca_path);
+  const char *cert = engine_text((int64_t)in->cert),
+             *key = engine_text((int64_t)in->key);
+  const char *crl = engine_text((int64_t)in->crl);
+  const char *crl_path = engine_text((int64_t)in->crl_path);
   /* One file can have both the certificate and its key. */
   const char *key_file = key ? key : cert, *cert_file = cert ? cert : key;
   if (ca || ca_path) {
@@ -550,7 +448,7 @@ static int64_t tls_files(Socket *s, const ZmSecure *in) {
   if (cert_file) {
     SSL_CTX_set_default_passwd_cb(c, tls_passphrase);
     SSL_CTX_set_default_passwd_cb_userdata(
-        c, (void *)(uintptr_t)host_text((int64_t)in->passphrase));
+        c, (void *)(uintptr_t)engine_text((int64_t)in->passphrase));
     if (SSL_CTX_use_certificate_chain_file(c, cert_file) != 1) {
       return tls_problem(s, "The client certificate cannot be read");
     }
@@ -584,10 +482,10 @@ static int64_t tls_session(Socket *s, const char *text) {
 /* Prepare TLS on a connected socket. The certificate is only judged by op_peer, since
  * a client can also trust a server that proves that it knows the password. */
 static int64_t tls_start(Socket *s, const ZmSecure *in) {
-  const char *name = host_text((int64_t)in->name);
-  const char *ciphers = host_text((int64_t)in->ciphers);
-  const char *suites = host_text((int64_t)in->suites);
-  const char *session = host_text((int64_t)in->session);
+  const char *name = engine_text((int64_t)in->name);
+  const char *ciphers = engine_text((int64_t)in->ciphers);
+  const char *suites = engine_text((int64_t)in->suites);
+  const char *session = engine_text((int64_t)in->session);
   ERR_clear_error();
   s->context = SSL_CTX_new(TLS_client_method());
   if (!s->context) {
@@ -597,7 +495,7 @@ static int64_t tls_start(Socket *s, const ZmSecure *in) {
   SSL_CTX_set_mode(s->context,
                    SSL_MODE_ENABLE_PARTIAL_WRITE | SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER);
   SSL_CTX_set_session_cache_mode(s->context, SSL_SESS_CACHE_CLIENT);
-  if (!tls_versions(s->context, host_text((int64_t)in->versions))) {
+  if (!tls_versions(s->context, engine_text((int64_t)in->versions))) {
     return tls_problem(s, "TLS version is invalid");
   }
   if (tls_files(s, in)) {
@@ -627,7 +525,7 @@ static int64_t tls_start(Socket *s, const ZmSecure *in) {
 static void op_secure(int64_t *at) {
   Socket *s = socket_at(at);
   ZmSecure in;
-  memcpy(&in, host_bytes(at[1], sizeof in), sizeof in);
+  memcpy(&in, engine_bytes(at[1], sizeof in), sizeof in);
   at[0] = s && !s->ssl ? tls_start(s, &in) : ZM_FAILED;
 }
 
@@ -673,7 +571,7 @@ static void op_handshake(int64_t *at) {
 static void op_read(int64_t *at) {
   Socket *s = socket_at(at);
   size_t size = at[2] > INT_MAX ? INT_MAX : (size_t)at[2], done = 0;
-  void *to = host_bytes(at[1], size);
+  void *to = engine_bytes(at[1], size);
   if (!s) {
     at[0] = ZM_FAILED;
     return;
@@ -695,7 +593,7 @@ static void op_read(int64_t *at) {
 static void op_write(int64_t *at) {
   Socket *s = socket_at(at);
   size_t size = at[2] > INT_MAX ? INT_MAX : (size_t)at[2], done = 0;
-  const void *from = host_bytes(at[1], size);
+  const void *from = engine_bytes(at[1], size);
   if (!s) {
     at[0] = ZM_FAILED;
     return;
@@ -722,7 +620,7 @@ static int64_t tls_give(BIO *out, int written, int64_t *size) {
   char *data = NULL;
   long length = written ? BIO_get_mem_data(out, &data) : 0;
   *size = length;
-  int64_t address = length > 0 ? host_copy(data, (size_t)length) : 0;
+  int64_t address = length > 0 ? engine_copy(data, (size_t)length) : 0;
   BIO_free(out);
   return address;
 }
@@ -766,10 +664,10 @@ static void op_peer(int64_t *at) {
     long trust;
     switch (kind) {
     case ZM_PEER_CIPHER:
-      result = host_copy_text(SSL_get_cipher_name(s->ssl));
+      result = engine_copy_text(SSL_get_cipher_name(s->ssl));
       break;
     case ZM_PEER_VERSION:
-      result = host_copy_text(SSL_get_version(s->ssl));
+      result = engine_copy_text(SSL_get_version(s->ssl));
       break;
     case ZM_PEER_CERTIFICATE:
       result = tls_certificate(s->ssl, &size);
@@ -777,11 +675,11 @@ static void op_peer(int64_t *at) {
     case ZM_PEER_TRUST:
       trust = SSL_get_verify_result(s->ssl);
       if (trust != X509_V_OK) {
-        result = host_copy_text(X509_verify_cert_error_string(trust));
+        result = engine_copy_text(X509_verify_cert_error_string(trust));
       }
       break;
     case ZM_PEER_NAME:
-      result = tls_named(s->ssl, host_text(at[2]));
+      result = tls_named(s->ssl, engine_text(at[2]));
       break;
     case ZM_PEER_SESSION:
       result = tls_export(s->ssl, &size);
@@ -796,9 +694,9 @@ static void op_peer(int64_t *at) {
 }
 
 static void op_problem(int64_t *at) {
-  Socket *s = host_find(at[0], HOST_SOCKET);
+  Socket *s = object_pointer(at[0], HOST_SOCKET);
   at[0] = s ? s->number : ENOMEM;
-  at[1] = host_copy_text(s ? s->problem : strerror(ENOMEM));
+  at[1] = engine_copy_text(s ? s->problem : strerror(ENOMEM));
 }
 
 /* Every operation on the socket fails from now on, also one in another thread. */
@@ -820,9 +718,9 @@ static void op_close(int64_t *at) {
 
 /* Encrypt a password with the public key of a server. */
 static void op_encrypt(int64_t *at) {
-  const char *text = host_text(at[0]);
+  const char *text = engine_text(at[0]);
   size_t in_size = (size_t)at[2], size = 0;
-  const unsigned char *data = host_bytes(at[1], in_size);
+  const unsigned char *data = engine_bytes(at[1], in_size);
   unsigned char *result = NULL;
   BIO *in = text ? BIO_new_mem_buf(text, -1) : NULL;
   EVP_PKEY *key = in ? PEM_read_bio_PUBKEY(in, NULL, NULL, NULL) : NULL;
@@ -832,7 +730,7 @@ static void op_encrypt(int64_t *at) {
       EVP_PKEY_CTX_set_rsa_padding(c, RSA_PKCS1_OAEP_PADDING) > 0 &&
       EVP_PKEY_encrypt(c, NULL, &size, data, in_size) > 0 && (result = malloc(size)) &&
       EVP_PKEY_encrypt(c, result, &size, data, in_size) > 0) {
-    at[0] = host_copy(result, size);
+    at[0] = engine_copy(result, size);
     at[1] = (int64_t)size;
   }
   free(result);
@@ -856,7 +754,7 @@ static bool is_inside(const char *path, const char *folder) {
 }
 
 static void op_file_open(int64_t *at) {
-  const char *path = host_text(at[1]), *folder = host_text(at[2]);
+  const char *path = engine_text(at[1]), *folder = engine_text(at[2]);
   struct stat about;
   if (path && folder && !is_inside(path, folder)) {
     at[0] = EACCES;
@@ -884,9 +782,9 @@ static void op_file_open(int64_t *at) {
 }
 
 static void op_file_read(int64_t *at) {
-  FILE *file = host_find(at[0], HOST_FILE);
+  FILE *file = object_pointer(at[0], HOST_FILE);
   size_t size = (size_t)at[2];
-  void *to = host_bytes(at[1], size);
+  void *to = engine_bytes(at[1], size);
   if (!file) {
     at[0] = -EBADF;
     return;
@@ -917,7 +815,7 @@ static bool append(char **text, size_t *size, const char *part) {
 
 /* The names in a folder, one on each line. */
 static void op_folder(int64_t *at) {
-  const char *path = host_text(at[0]);
+  const char *path = engine_text(at[0]);
   struct dirent **found = NULL;
   int count = path ? scandir(path, &found, NULL, by_name) : -1;
   char *text = NULL;
@@ -929,7 +827,7 @@ static void op_folder(int64_t *at) {
     free(found[i]);
   }
   free(found);
-  at[0] = host_copy_text(text);
+  at[0] = engine_copy_text(text);
   free(text);
 }
 
@@ -940,7 +838,7 @@ static int dns_number(const unsigned char *data) {
 }
 
 static void op_service(int64_t *at) {
-  const char *name = host_text(at[0]);
+  const char *name = engine_text(at[0]);
   unsigned char reply[NS_MAXMSG];
   struct __res_state state;
   char *text = NULL;
@@ -983,12 +881,12 @@ static void op_service(int64_t *at) {
       append(&text, &size, line);
     }
   }
-  at[0] = host_copy_text(text);
+  at[0] = engine_copy_text(text);
   free(text);
 }
 
 static void op_password(int64_t *at) {
-  const char *question = host_text(at[0]);
+  const char *question = engine_text(at[0]);
   FILE *terminal = fopen("/dev/tty", "r+");
   FILE *in = terminal ? terminal : stdin, *out = terminal ? terminal : stderr;
   struct termios shown, hidden;
@@ -1011,7 +909,7 @@ static void op_password(int64_t *at) {
     fclose(terminal);
   }
   text[given ? strcspn(text, "\r\n") : 0] = 0;
-  at[0] = host_copy_text(text);
+  at[0] = engine_copy_text(text);
   OPENSSL_cleanse(text, sizeof text);
 }
 
@@ -1038,7 +936,7 @@ static void op_about(int64_t *at) {
     found = strerror((int)at[1]);
     break;
   }
-  at[0] = host_copy_text(found);
+  at[0] = engine_copy_text(found);
 }
 
 static void op_clock(int64_t *at) {
@@ -1057,18 +955,11 @@ int64_t zm_host_call(int operation, int64_t *at) {
 static ZxValue host_native(ZxRuntime *r, ZxValue self, const ZxValue *args,
                            size_t count) {
   (void)self;
-  if (count != 2 || args[0].type != ZX_NUMBER || !(args[0].number >= 0) ||
-      args[0].number >= ZM_OP_COUNT || args[1].type != ZX_NUMBER ||
-      !(args[1].number > 0 && args[1].number <= UINT32_MAX)) {
-    zx_throw(r, zx_utf8(r, "mysql.host: unknown operation"));
-  }
-  int64_t address = (int64_t)args[1].number, at[ZM_SLOTS];
-  host_runtime = r;
-  memcpy(at, host_bytes(address, sizeof at), sizeof at);
-  operations[(int)args[0].number](at);
-  memcpy(host_bytes(address, sizeof at), at, sizeof at);
-  host_forget_texts();
-  return zx_number((double)at[0]);
+  int64_t at[ZM_SLOTS];
+  EngineFrame f;
+  int operation = engine_begin(&f, r, args, count, ZM_OP_COUNT, at, sizeof at);
+  operations[operation](at);
+  return engine_end(&f, args, at, sizeof at);
 }
 
 void zx_mysql_host_register(ZxRuntime *r, void *platform) {

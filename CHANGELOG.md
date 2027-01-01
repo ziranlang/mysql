@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Use the shared SQL core for buffers, result memory, number text and the calls to the computer.
 - Add `mysql_get_server_name`, and `mariadb_convert_string` with the error of MariaDB's standard build.
 - Connect to MariaDB and MySQL servers with Ziran's own client. It replaces libmysqlclient, which programs no longer need.
 - Sign in with ed25519 and PARSEC, let a server prove itself with the password, and check certificate fingerprints.

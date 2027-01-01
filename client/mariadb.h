@@ -120,7 +120,7 @@ static inline size_t mariadb_convert_string(const char *from, size_t *from_size,
 
 /* Let everything that uses the connection fail, also in another thread. */
 static inline int mariadb_cancel(MYSQL *m) {
-  int64_t at[ZM_SLOTS] = {m ? ZM_AT(&m->link.socket) : 0};
+  int64_t at[ZM_SLOTS] = {m ? ZSQL_ADDRESS(&m->link.socket) : 0};
   return !m || !m->link.open || zm_host(ZM_OP_STOP, at) != 0;
 }
 
@@ -280,7 +280,7 @@ static inline bool zm_text_value(MYSQL *m, enum mariadb_value value, const char 
     return true;
   case MARIADB_CONNECTION_TLS_VERSION:
     free(m->tls_version);
-    m->tls_version = ZM_POINTER(char *, zm_peer(m, ZM_PEER_VERSION, NULL));
+    m->tls_version = ZSQL_POINTER(char *, zm_peer(m, ZM_PEER_VERSION, NULL));
     *to = m->tls_version;
     return true;
   case MARIADB_CONNECTION_UNIX_SOCKET:

@@ -218,7 +218,7 @@ struct st_mariadb_start_encryption_event {
 
 /* An event. Its texts and bytes lie in a copy that belongs to it. */
 typedef struct st_mariadb_rpl_event {
-  ZmPool memroot;
+  ZsqlPool memroot;
   unsigned int checksum;
   char ok;
   enum mariadb_rpl_event event_type;
@@ -360,19 +360,19 @@ static inline int mariadb_rpl_get_optionsv(MARIADB_RPL *r,
 
 /* Tell the server who reads its log. */
 static inline bool zm_replica_register(MARIADB_RPL *r) {
-  ZmBuffer data = {0};
+  ZsqlBuffer data = {0};
   const MYSQL *m = r->client;
   const char *host = r->host ? r->host : m->replica_host ? m->replica_host : "";
   size_t size = strlen(host) < 60 ? strlen(host) : 60;
   zm_put_int(&data, r->log.server_id, 4);
   zm_put_int(&data, size, 1);
-  zm_put(&data, host, size);
+  zsql_put(&data, host, size);
   /* No user and no password, which the server would show to others. */
   zm_put_int(&data, 0, 2);
   zm_put_int(&data, r->host ? r->port : m->replica_port, 2);
   zm_put_int(&data, 0, 8);
   bool failed = data.failed || zm_tell(r->client, 0x15, data.data, data.size) != 0;
-  zm_drop(&data);
+  zsql_drop(&data);
   return failed;
 }
 
@@ -404,7 +404,7 @@ static inline void mariadb_rpl_close(MARIADB_RPL *r) {
 
 static inline void mariadb_free_rpl_event(MARIADB_RPL_EVENT *e) {
   if (e) {
-    zm_pool_free(&e->memroot);
+    zsql_pool_free(&e->memroot);
     free(e);
   }
 }
@@ -428,9 +428,9 @@ static inline MARIADB_STRING zm_event_rest(ZmReader *r) {
 
 /* Copy a text, so that a zero byte follows it. */
 static inline MARIADB_STRING zm_event_copy(MARIADB_RPL_EVENT *e, MARIADB_STRING text) {
-  text.str =
-      text.str ? zm_pool_copy(&e->memroot, (const unsigned char *)text.str, text.length)
-               : NULL;
+  text.str = text.str ? zsql_pool_copy(&e->memroot, (const unsigned char *)text.str,
+                                       text.length)
+                      : NULL;
   return text;
 }
 
@@ -563,7 +563,7 @@ static inline void zm_gtid_events(MARIADB_RPL_EVENT *e, ZmReader *r) {
     r->bad = true;
     return;
   }
-  l->gtid = zm_pool_take(&e->memroot, (l->gtid_cnt + 1u) * sizeof *l->gtid);
+  l->gtid = zsql_pool_take(&e->memroot, (l->gtid_cnt + 1u) * sizeof *l->gtid);
   for (uint32_t i = 0; l->gtid && i < l->gtid_cnt; i++) {
     l->gtid[i].domain_id = (unsigned int)zm_int(r, 4);
     l->gtid[i].server_id = (unsigned int)zm_int(r, 4);
@@ -698,10 +698,10 @@ static inline MARIADB_RPL_EVENT *mariadb_rpl_fetch(MARIADB_RPL *r,
     zm_replica_fail(r, 2008);
     return NULL;
   }
-  zm_pool_free(&e->memroot);
+  zsql_pool_free(&e->memroot);
   memset(e, 0, sizeof *e);
   size_t size = r->log.size - 1;
-  unsigned char *data = zm_pool_take(&e->memroot, size + 1);
+  unsigned char *data = zsql_pool_take(&e->memroot, size + 1);
   bool good = data != NULL;
   if (good) {
     memcpy(data, r->log.buffer + 1, size);
@@ -732,7 +732,7 @@ static inline MARIADB_RPL_EVENT *mariadb_rpl_fetch(MARIADB_RPL *r,
   if (!good) {
     zm_replica_fail(r, data ? 2027 : 2008);
     if (event) {
-      zm_pool_free(&e->memroot);
+      zsql_pool_free(&e->memroot);
     } else {
       mariadb_free_rpl_event(e);
     }

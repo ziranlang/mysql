@@ -14,30 +14,30 @@ static inline ZmStatus zm_log_open(MYSQL *m, MYSQL_RPL *log) {
     size_t size = log->file_name_length ? log->file_name_length : strlen(name);
     size_t set = log->gtid_set_encoded_size;
     if (log->flags & MYSQL_RPL_GTID) {
-      ZmBuffer *b = zm_command(m, 0x1e);
+      ZsqlBuffer *b = zm_command(m, 0x1e);
       zm_put_int(b, log->flags & 0xffff, 2);
       zm_put_int(b, log->server_id, 4);
       zm_put_int(b, size, 4);
-      zm_put(b, name, size);
+      zsql_put(b, name, size);
       zm_put_int(b, log->start_position, 8);
       zm_put_int(b, set, 4);
       if (log->fix_gtid_set) {
-        unsigned char *to = zm_room(b, set);
+        unsigned char *to = zsql_room(b, set);
         if (to) {
           log->fix_gtid_set(log, to);
           b->size += set;
         }
       } else if (log->gtid_set_arg) {
-        zm_put(b, log->gtid_set_arg, set);
+        zsql_put(b, log->gtid_set_arg, set);
       } else {
         zm_put_zeros(b, set);
       }
     } else {
-      ZmBuffer *b = zm_command(m, 0x12);
+      ZsqlBuffer *b = zm_command(m, 0x12);
       zm_put_int(b, log->start_position, 4);
       zm_put_int(b, log->flags & 0xffff, 2);
       zm_put_int(b, log->server_id, 4);
-      zm_put(b, name, size);
+      zsql_put(b, name, size);
     }
   }
   ZM_STEP(l->at_command, zm_send(m));

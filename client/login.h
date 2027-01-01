@@ -36,7 +36,7 @@ typedef struct ZmLogin {
   char plugin[64], offered[64], first_problem[256];
   struct st_mysql_client_plugin *custom;
   /* An answer of a plugin that did not go out yet. */
-  ZmBuffer answer;
+  ZsqlBuffer answer;
   bool answers, introduced, changing, finished;
   unsigned int factor;
   /* The server has to prove that it knows the password. PROOF is what the plugin
@@ -58,8 +58,8 @@ static inline void zm_login_free(ZmLogin *g) {
     free(g->db);
     free(g->socket);
     free(g->others);
-    zm_drop(&g->answer);
-    zm_wipe(g, sizeof *g);
+    zsql_drop(&g->answer);
+    zsql_wipe(g, sizeof *g);
     free(g);
   }
 }
@@ -197,8 +197,8 @@ static inline bool zm_scramble(ZmLogin *g, int size, const char *password) {
   for (int i = 0; i < size; i++) {
     mixed[i] ^= once[i];
   }
-  zm_put(&g->answer, mixed, (size_t)size);
-  zm_wipe(once, sizeof once);
+  zsql_put(&g->answer, mixed, (size_t)size);
+  zsql_wipe(once, sizeof once);
   return done;
 }
 
@@ -206,18 +206,19 @@ static inline bool zm_scramble(ZmLogin *g, int size, const char *password) {
 static inline ZmStatus zm_encrypt_password(MYSQL *m, const char *key) {
   ZmLogin *g = m->login;
   const char *password = zm_password(m);
-  ZmBuffer hidden = {0};
+  ZsqlBuffer hidden = {0};
   zm_put_text(&hidden, password);
   for (size_t i = 0; i < hidden.size && g->seed_size; i++) {
     hidden.data[i] ^= g->seed[i % g->seed_size];
   }
-  int64_t at[ZM_SLOTS] = {ZM_AT(key), ZM_AT(hidden.data), (int64_t)hidden.size};
-  void *secret = ZM_POINTER(void *, zm_host(ZM_OP_ENCRYPT, at));
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(key), ZSQL_ADDRESS(hidden.data),
+                          (int64_t)hidden.size};
+  void *secret = ZSQL_POINTER(void *, zm_host(ZM_OP_ENCRYPT, at));
   if (secret) {
-    zm_put(&g->answer, secret, (size_t)at[1]);
+    zsql_put(&g->answer, secret, (size_t)at[1]);
   }
   free(secret);
-  zm_drop(&hidden);
+  zsql_drop(&hidden);
   return secret ? NET_ASYNC_COMPLETE
                 : zm_plugin_failed(m, "The public key of the server cannot be used.");
 }
@@ -231,11 +232,11 @@ static inline ZmStatus zm_whole_password(MYSQL *m, unsigned char request) {
     return NET_ASYNC_COMPLETE;
   }
   if (!zm_public_key && path) {
-    ZmBuffer file = {0};
+    ZsqlBuffer file = {0};
     if (!zm_read_file(path, &file)) {
       zm_public_key = zm_copy(file.data, file.size);
     }
-    zm_drop(&file);
+    zsql_drop(&file);
   }
   if (zm_public_key) {
     return zm_encrypt_password(m, zm_public_key);
@@ -268,13 +269,13 @@ static inline ZmStatus zm_parsec(MYSQL *m, const unsigned char *data, size_t siz
     return zm_plugin_failed(m, "There are no random numbers.");
   }
   zm_sign(secret, message, sizeof message, signature, key);
-  zm_put(&g->answer, message + 32, 32);
-  zm_put(&g->answer, signature, sizeof signature);
+  zsql_put(&g->answer, message + 32, 32);
+  zsql_put(&g->answer, signature, sizeof signature);
   memcpy(g->proof, data, size);
   memcpy(g->proof + size, key, sizeof key);
   g->proof_size = size + sizeof key;
-  zm_wipe(seed, sizeof seed);
-  zm_wipe(secret, sizeof secret);
+  zsql_wipe(seed, sizeof seed);
+  zsql_wipe(secret, sizeof secret);
   return NET_ASYNC_COMPLETE;
 }
 
@@ -333,8 +334,8 @@ static inline ZmStatus zm_answer(MYSQL *m, bool first, const unsigned char *data
     zx_sha512_bytes((const uint8_t *)password, strlen(password), secret);
     zm_sign(secret, g->seed, 32, signature, g->proof);
     g->proof_size = 32;
-    zm_put(&g->answer, signature, sizeof signature);
-    zm_wipe(secret, sizeof secret);
+    zsql_put(&g->answer, signature, sizeof signature);
+    zsql_wipe(secret, sizeof secret);
     break;
   case ZM_PARSEC:
     /* An empty packet asks for the salt. */
@@ -347,8 +348,8 @@ static inline ZmStatus zm_answer(MYSQL *m, bool first, const unsigned char *data
       break;
     }
     question = size ? zm_copy(data + 1, size - 1) : NULL;
-    at[0] = ZM_AT(question);
-    typed = ZM_POINTER(char *, zm_host(ZM_OP_PASSWORD, at));
+    at[0] = ZSQL_ADDRESS(question);
+    typed = ZSQL_POINTER(char *, zm_host(ZM_OP_PASSWORD, at));
     zm_put_text(&g->answer, typed);
     zm_forget(&typed);
     free(question);
@@ -507,8 +508,8 @@ static inline ZmStatus zm_choose_features(MYSQL *m) {
 }
 
 /* The part that the request for TLS and the login have in common. */
-static inline ZmBuffer *zm_put_features(MYSQL *m) {
-  ZmBuffer *b = zm_compose(m);
+static inline ZsqlBuffer *zm_put_features(MYSQL *m) {
+  ZsqlBuffer *b = zm_compose(m);
   zm_put_int(b, m->client_flag, 4);
   zm_put_int(b, zm_largest(m), 4);
   zm_put_int(b, m->charset->number, 1);
@@ -517,11 +518,11 @@ static inline ZmBuffer *zm_put_features(MYSQL *m) {
   return b;
 }
 
-static inline void zm_put_attributes(MYSQL *m, ZmBuffer *b) {
+static inline void zm_put_attributes(MYSQL *m, ZsqlBuffer *b) {
   char *process = zm_about(ZM_ABOUT_PROCESS);
   const char *own[] = {"_client_name",   "ziran-mysql", "_client_version",
                        LIBMYSQL_VERSION, "_pid",        process ? process : ""};
-  ZmBuffer all = {0};
+  ZsqlBuffer all = {0};
   for (size_t i = 0; i < sizeof own / sizeof *own; i++) {
     zm_put_bytes(&all, own[i], strlen(own[i]));
   }
@@ -533,7 +534,7 @@ static inline void zm_put_attributes(MYSQL *m, ZmBuffer *b) {
   }
   zm_put_bytes(b, all.data, all.size);
   b->failed = b->failed || all.failed;
-  zm_drop(&all);
+  zsql_drop(&all);
   free(process);
 }
 
@@ -541,18 +542,18 @@ static inline void zm_put_attributes(MYSQL *m, ZmBuffer *b) {
 static inline void zm_put_answer(MYSQL *m, const void *data, size_t size) {
   ZmLogin *g = m->login;
   if (g->introduced) {
-    zm_put(zm_compose(m), data, size);
+    zsql_put(zm_compose(m), data, size);
     return;
   }
   g->introduced = true;
-  ZmBuffer *b = g->changing ? zm_command(m, 17) : zm_put_features(m);
+  ZsqlBuffer *b = g->changing ? zm_command(m, 17) : zm_put_features(m);
   zm_put_text(b, g->user);
   if (!g->changing && (m->client_flag & CLIENT_PLUGIN_AUTH_LENENC_CLIENT_DATA)) {
     zm_put_bytes(b, data, size);
   } else {
     size = size > 255 ? 255 : size;
     zm_put_int(b, size, 1);
-    zm_put(b, data, size);
+    zsql_put(b, data, size);
   }
   if (g->changing || (m->client_flag & CLIENT_CONNECT_WITH_DB)) {
     zm_put_text(b, g->db);
@@ -660,7 +661,7 @@ zm_vio_write_nonblocking(MYSQL_PLUGIN_VIO *vio, const unsigned char *packet, int
 static inline void zm_vio_info(MYSQL_PLUGIN_VIO *vio,
                                struct MYSQL_PLUGIN_VIO_INFO *info) {
   const ZmLink *l = &zm_vio_client->link;
-  int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket), ZM_PEER_DESCRIPTOR};
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket), ZM_PEER_DESCRIPTOR};
   (void)vio;
   info->protocol = l->local ? MYSQL_VIO_SOCKET : MYSQL_VIO_TCP;
   info->socket = (int)zm_host(ZM_OP_PEER, at);
@@ -707,9 +708,9 @@ static inline ZmStatus zm_run_plugin(MYSQL *m) {
 /* ---- TLS ---- */
 
 static inline ZmStatus zm_tls_problem(MYSQL *m) {
-  int64_t at[ZM_SLOTS] = {ZM_AT(&m->link.socket)};
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&m->link.socket)};
   zm_host(ZM_OP_PROBLEM, at);
-  char *text = ZM_POINTER(char *, at[1]);
+  char *text = ZSQL_POINTER(char *, at[1]);
   ZmStatus status = zm_tls_failed(m, text ? text : "");
   free(text);
   return status;
@@ -753,7 +754,7 @@ static inline bool zm_has_fingerprint(MYSQL *m, const unsigned char *der, size_t
   if (one && zm_is_fingerprint(one, der, size)) {
     return true;
   }
-  ZmBuffer file = {0};
+  ZsqlBuffer file = {0};
   bool found = false;
   if (list && !zm_read_file(list, &file)) {
     for (const char *line = (const char *)file.data; line && !found;
@@ -762,7 +763,7 @@ static inline bool zm_has_fingerprint(MYSQL *m, const unsigned char *der, size_t
       found = zm_is_fingerprint(line, der, size);
     }
   }
-  zm_drop(&file);
+  zsql_drop(&file);
   return found;
 }
 
@@ -770,8 +771,8 @@ static inline bool zm_has_fingerprint(MYSQL *m, const unsigned char *der, size_t
 static inline ZmStatus zm_judge(MYSQL *m) {
   ZmLogin *g = m->login;
   unsigned int mode = m->settings[MYSQL_OPT_SSL_MODE].number;
-  int64_t at[ZM_SLOTS] = {ZM_AT(&m->link.socket), ZM_PEER_CERTIFICATE};
-  unsigned char *der = ZM_POINTER(unsigned char *, zm_host(ZM_OP_PEER, at));
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&m->link.socket), ZM_PEER_CERTIFICATE};
+  unsigned char *der = ZSQL_POINTER(unsigned char *, zm_host(ZM_OP_PEER, at));
   size_t size = (size_t)at[1];
   bool pinned = zm_text_of(m, MARIADB_OPT_TLS_PEER_FP) ||
                 zm_text_of(m, MARIADB_OPT_TLS_PEER_FP_LIST);
@@ -789,9 +790,10 @@ static inline ZmStatus zm_judge(MYSQL *m) {
   if (mode < SSL_MODE_VERIFY_CA && !strict) {
     return NET_ASYNC_COMPLETE;
   }
-  int64_t trust[ZM_SLOTS] = {ZM_AT(&m->link.socket), ZM_PEER_TRUST};
-  int64_t name[ZM_SLOTS] = {ZM_AT(&m->link.socket), ZM_PEER_NAME, ZM_AT(g->host)};
-  char *problem = ZM_POINTER(char *, zm_host(ZM_OP_PEER, trust));
+  int64_t trust[ZM_SLOTS] = {ZSQL_ADDRESS(&m->link.socket), ZM_PEER_TRUST};
+  int64_t name[ZM_SLOTS] = {ZSQL_ADDRESS(&m->link.socket), ZM_PEER_NAME,
+                            ZSQL_ADDRESS(g->host)};
+  char *problem = ZSQL_POINTER(char *, zm_host(ZM_OP_PEER, trust));
   bool named = zm_host(ZM_OP_PEER, name) != 0;
   if (!problem && !named && (strict || mode == SSL_MODE_VERIFY_IDENTITY)) {
     static const char other[] = "The certificate is for another server name";
@@ -811,7 +813,7 @@ static inline ZmStatus zm_judge(MYSQL *m) {
 
 static inline ZmStatus zm_handshake(MYSQL *m) {
   for (;;) {
-    int64_t at[ZM_SLOTS] = {ZM_AT(&m->link.socket)};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&m->link.socket)};
     if (!zm_host(ZM_OP_HANDSHAKE, at)) {
       return NET_ASYNC_COMPLETE;
     }
@@ -828,7 +830,7 @@ static inline ZmStatus zm_handshake(MYSQL *m) {
 static inline ZmStatus zm_encrypt(MYSQL *m) {
   ZmLink *l = &m->link;
   ZmLogin *g = m->login;
-  int64_t at[ZM_SLOTS] = {ZM_AT(&l->socket)};
+  int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&l->socket)};
   ZmSecure s;
   ZM_BEGIN(l->at_secure);
   zm_put_features(m);
@@ -839,19 +841,19 @@ static inline ZmStatus zm_encrypt(MYSQL *m) {
   }
   memset(&s, 0, sizeof s);
   const char *name = zm_text_of(m, MYSQL_OPT_TLS_SNI_SERVERNAME);
-  s.name = (uint64_t)ZM_AT(name ? name : l->local ? NULL : g->host);
-  s.ca = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_SSL_CA));
-  s.ca_path = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_SSL_CAPATH));
-  s.cert = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_SSL_CERT));
-  s.key = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_SSL_KEY));
-  s.passphrase = (uint64_t)ZM_AT(zm_text_of(m, MARIADB_OPT_TLS_PASSPHRASE));
-  s.crl = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_SSL_CRL));
-  s.crl_path = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_SSL_CRLPATH));
-  s.versions = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_TLS_VERSION));
-  s.ciphers = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_SSL_CIPHER));
-  s.suites = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_TLS_CIPHERSUITES));
-  s.session = (uint64_t)ZM_AT(zm_text_of(m, MYSQL_OPT_SSL_SESSION_DATA));
-  at[1] = ZM_AT(&s);
+  s.name = (uint64_t)ZSQL_ADDRESS(name ? name : l->local ? NULL : g->host);
+  s.ca = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_SSL_CA));
+  s.ca_path = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_SSL_CAPATH));
+  s.cert = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_SSL_CERT));
+  s.key = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_SSL_KEY));
+  s.passphrase = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MARIADB_OPT_TLS_PASSPHRASE));
+  s.crl = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_SSL_CRL));
+  s.crl_path = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_SSL_CRLPATH));
+  s.versions = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_TLS_VERSION));
+  s.ciphers = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_SSL_CIPHER));
+  s.suites = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_TLS_CIPHERSUITES));
+  s.session = (uint64_t)ZSQL_ADDRESS(zm_text_of(m, MYSQL_OPT_SSL_SESSION_DATA));
+  at[1] = ZSQL_ADDRESS(&s);
   if (zm_host(ZM_OP_SECURE, at)) {
     l->at_secure = 0;
     return zm_tls_problem(m);

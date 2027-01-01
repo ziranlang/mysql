@@ -1,14 +1,11 @@
 #ifndef ZIRAN_MYSQL_WIRE_H
 #define ZIRAN_MYSQL_WIRE_H
 
-/* Memory of a connection, and the values that the protocol writes in packets. All of
- * them have their lowest byte first. A reader never leaves its packet: a value that
- * does not fit sets BAD, and every later value is then zero or empty. */
-#include <stdbool.h>
+/* The values that the protocol writes in packets. All of them have their lowest byte
+ * first. A reader never leaves its packet: a value that does not fit sets BAD, and
+ * every later value is then zero or empty. */
 #include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
+#include "../../sql/buffer.h"
 
 typedef struct {
   const unsigned char *at, *end;
@@ -100,69 +97,27 @@ static inline const char *zm_text(ZmReader *r) {
 
 /* ---- buffers ---- */
 
-/* Bytes that grow. FAILED stays set when there was no memory. */
-typedef struct {
-  unsigned char *data;
-  size_t size, room;
-  bool failed;
-} ZmBuffer;
-
-/* A place in a buffer, which has no memory before its first content. */
-static inline unsigned char *zm_at(const ZmBuffer *b, size_t offset) {
-  return offset ? b->data + offset : b->data;
-}
-
-/* Space for MORE bytes at the end, which the caller fills and counts. */
-static inline unsigned char *zm_room(ZmBuffer *b, size_t more) {
-  if (b->failed || more > SIZE_MAX / 2 - b->size) {
-    b->failed = true;
-    return NULL;
-  }
-  if (b->size + more > b->room) {
-    size_t room = b->room ? b->room : 256;
-    while (room < b->size + more) {
-      room *= 2;
-    }
-    unsigned char *data = realloc(b->data, room);
-    if (!data) {
-      b->failed = true;
-      return NULL;
-    }
-    b->data = data;
-    b->room = room;
-  }
-  return b->data + b->size;
-}
-
-static inline void zm_put(ZmBuffer *b, const void *data, size_t size) {
-  unsigned char *to = zm_room(b, size);
-  if (to && size) {
-    memcpy(to, data, size);
-    b->size += size;
-  }
-}
-
 static inline void zm_store(unsigned char *to, uint64_t value, int bytes) {
   for (int i = 0; i < bytes; i++) {
     to[i] = (unsigned char)(value >> (8 * i));
   }
 }
 
-static inline void zm_put_int(ZmBuffer *b, uint64_t value, int bytes) {
+static inline void zm_put_int(ZsqlBuffer *b, uint64_t value, int bytes) {
   unsigned char data[8];
   zm_store(data, value, bytes);
-  zm_put(b, data, (size_t)bytes);
+  zsql_put(b, data, (size_t)bytes);
 }
 
-static inline void zm_put_zeros(ZmBuffer *b, size_t count) {
-  unsigned char *to = zm_room(b, count);
+static inline void zm_put_zeros(ZsqlBuffer *b, size_t count) {
+  unsigned char *to = zsql_room(b, count);
   if (to) {
     memset(to, 0, count);
     b->size += count;
   }
 }
 
-static inline void zm_put_length(ZmBuffer *b, uint64_t value) {
+static inline void zm_put_length(ZsqlBuffer *b, uint64_t value) {
   if (value < 251) {
     zm_put_int(b, value, 1);
   } else if (value < 65536) {
@@ -177,94 +132,14 @@ static inline void zm_put_length(ZmBuffer *b, uint64_t value) {
   }
 }
 
-static inline void zm_put_bytes(ZmBuffer *b, const void *data, size_t size) {
+static inline void zm_put_bytes(ZsqlBuffer *b, const void *data, size_t size) {
   zm_put_length(b, size);
-  zm_put(b, data, size);
+  zsql_put(b, data, size);
 }
 
 /* A text with its zero byte. */
-static inline void zm_put_text(ZmBuffer *b, const char *text) {
-  zm_put(b, text ? text : "", (text ? strlen(text) : 0) + 1);
-}
-
-/* Overwrite memory that had a secret. */
-static inline void zm_wipe(void *data, size_t size) {
-  volatile unsigned char *p = data;
-  while (size) {
-    p[--size] = 0;
-  }
-}
-
-static inline void zm_drop(ZmBuffer *b) {
-  if (b->data) {
-    zm_wipe(b->data, b->size);
-  }
-  free(b->data);
-  memset(b, 0, sizeof *b);
-}
-
-/* ---- memory that is freed at once ---- */
-
-typedef struct ZmBlock {
-  struct ZmBlock *next;
-  size_t used, room;
-  uint64_t align;
-} ZmBlock;
-
-typedef struct {
-  ZmBlock *blocks;
-} ZmPool;
-
-static inline void *zm_pool_take(ZmPool *p, size_t size) {
-  ZmBlock *b = p->blocks;
-  if (size > SIZE_MAX / 4) {
-    return NULL;
-  }
-  size = (size + 15) & ~(size_t)15;
-  if (!b || size > b->room - b->used) {
-    size_t head = (sizeof(ZmBlock) + 15) & ~(size_t)15;
-    size_t room = b ? b->room * 2 : 1024;
-    room = room > 262144 ? 262144 : room;
-    room = room < head + size ? head + size : room;
-    ZmBlock *fresh = malloc(room);
-    if (!fresh) {
-      return NULL;
-    }
-    fresh->used = head;
-    fresh->room = room;
-    /* A block for one large value does not end the present block. */
-    if (b && room - head == size) {
-      fresh->next = b->next;
-      b->next = fresh;
-      fresh->used = room;
-      return (char *)fresh + head;
-    }
-    fresh->next = b;
-    p->blocks = b = fresh;
-  }
-  void *result = (char *)b + b->used;
-  b->used += size;
-  return result;
-}
-
-/* A copy of bytes with a zero byte after them. */
-static inline char *zm_pool_copy(ZmPool *p, const void *data, size_t size) {
-  char *to = size < SIZE_MAX ? zm_pool_take(p, size + 1) : NULL;
-  if (to) {
-    if (size) {
-      memcpy(to, data, size);
-    }
-    to[size] = 0;
-  }
-  return to;
-}
-
-static inline void zm_pool_free(ZmPool *p) {
-  while (p->blocks) {
-    ZmBlock *b = p->blocks;
-    p->blocks = b->next;
-    free(b);
-  }
+static inline void zm_put_text(ZsqlBuffer *b, const char *text) {
+  zsql_put(b, text ? text : "", (text ? strlen(text) : 0) + 1);
 }
 
 /* ---- texts ---- */
@@ -292,7 +167,7 @@ static inline bool zm_keep(char **own, const char *text) {
 /* A secret is overwritten before its memory is used again. */
 static inline void zm_forget(char **own) {
   if (*own) {
-    zm_wipe(*own, strlen(*own));
+    zsql_wipe(*own, strlen(*own));
     free(*own);
     *own = NULL;
   }

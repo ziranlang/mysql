@@ -19,12 +19,12 @@ typedef struct {
   int uses;
   unsigned int count;
   MYSQL_FIELD *fields;
-  ZmPool pool;
+  ZsqlPool pool;
 } ZmColumns;
 
 static inline void zm_columns_free(ZmColumns **own) {
   if (*own && !--(*own)->uses) {
-    zm_pool_free(&(*own)->pool);
+    zsql_pool_free(&(*own)->pool);
     free(*own);
   }
   *own = NULL;
@@ -33,7 +33,7 @@ static inline void zm_columns_free(ZmColumns **own) {
 struct MYSQL_RES {
   /* The connection that still has rows of this result, or NULL. */
   MYSQL *client;
-  ZmPool pool;
+  ZsqlPool pool;
   ZmColumns *shared;
   MYSQL_FIELD *fields;
   unsigned int count, field_at;
@@ -42,7 +42,7 @@ struct MYSQL_RES {
   /* The rows, the one that comes next, and the present one. */
   ZmRow *rows, *last, *next, *row;
   /* The present row of a result that is not stored. */
-  ZmBuffer bytes;
+  ZsqlBuffer bytes;
 };
 
 /* Make the connection ready for a command. Connects again if the program wants that. */
@@ -55,7 +55,7 @@ static inline ZmStatus zm_ask(MYSQL *m, int command, const void *data, size_t si
   ZmLink *l = &m->link;
   ZM_BEGIN(l->at_command);
   ZM_STEP(l->at_command, zm_start(m));
-  zm_put(zm_command(m, command), data, size);
+  zsql_put(zm_command(m, command), data, size);
   ZM_STEP(l->at_command, zm_send(m));
   ZM_STEP(l->at_command, zm_reply(m));
   ZM_END(l->at_command);
@@ -123,7 +123,8 @@ static inline ZmStatus zm_file_open(MYSQL *m) {
       zm_file_problem(m, f, 0);
     }
   } else {
-    int64_t at[ZM_SLOTS] = {ZM_AT(&f->handle), ZM_AT(name), ZM_AT(any ? NULL : folder)};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&f->handle), ZSQL_ADDRESS(name),
+                            ZSQL_ADDRESS(any ? NULL : folder)};
     int code = (int)zm_host(ZM_OP_FILE_OPEN, at);
     f->opened = !code;
     if (code && !any && code == EACCES) {
@@ -141,13 +142,13 @@ static inline bool zm_file_part(MYSQL *m) {
   enum { PART = 65536 };
 
   ZmFile *f = m->file;
-  ZmBuffer *b = zm_compose(m);
-  unsigned char *room = f->failed ? NULL : zm_room(b, PART);
+  ZsqlBuffer *b = zm_compose(m);
+  unsigned char *room = f->failed ? NULL : zsql_room(b, PART);
   int64_t count = 0;
   if (room && zm_file_custom(m)) {
     count = m->infile.read(f->custom, (char *)room, PART);
   } else if (room) {
-    int64_t at[ZM_SLOTS] = {ZM_AT(&f->handle), ZM_AT(room), PART};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&f->handle), ZSQL_ADDRESS(room), PART};
     count = zm_host(ZM_OP_FILE_READ, at);
   }
   if (count < 0 || count > PART) {
@@ -166,7 +167,7 @@ static inline void zm_file_close(MYSQL *m) {
   if (f->opened && zm_file_custom(m)) {
     m->infile.close(f->custom);
   } else if (f->opened) {
-    int64_t at[ZM_SLOTS] = {ZM_AT(&f->handle)};
+    int64_t at[ZM_SLOTS] = {ZSQL_ADDRESS(&f->handle)};
     zm_host(ZM_OP_FILE_CLOSE, at);
   }
   free(f->name);
@@ -237,13 +238,13 @@ static inline bool zm_read_more(MYSQL *m, ZmReader *all, MYSQL_FIELD *f) {
     data = zm_bytes(&r, &size);
     if (data && kind < 2) {
       if (!more) {
-        f->extension = more = zm_pool_take(&m->pool, sizeof *more);
+        f->extension = more = zsql_pool_take(&m->pool, sizeof *more);
         if (!more) {
           return false;
         }
         memset(more, 0, sizeof *more);
       }
-      more->text[kind] = zm_pool_copy(&m->pool, data, size);
+      more->text[kind] = zsql_pool_copy(&m->pool, data, size);
       more->size[kind] = size;
     }
   }
@@ -260,7 +261,7 @@ static inline bool zm_read_field(MYSQL *m, MYSQL_FIELD *f, bool with_default) {
   memset(f, 0, sizeof *f);
   for (int i = 0; i < 6; i++) {
     const unsigned char *data = zm_bytes(r, &size);
-    *texts[i] = data ? zm_pool_copy(&m->pool, data, size) : NULL;
+    *texts[i] = data ? zsql_pool_copy(&m->pool, data, size) : NULL;
     *sizes[i] = (unsigned int)size;
     if (!*texts[i]) {
       return false;
@@ -285,7 +286,7 @@ static inline bool zm_read_field(MYSQL *m, MYSQL_FIELD *f, bool with_default) {
   if (with_default && zm_left(r)) {
     const unsigned char *data = zm_bytes(r, &size);
     if (data) {
-      f->def = zm_pool_copy(&m->pool, data, size);
+      f->def = zsql_pool_copy(&m->pool, data, size);
       f->def_length = (unsigned int)size;
     }
   }
@@ -294,7 +295,7 @@ static inline bool zm_read_field(MYSQL *m, MYSQL_FIELD *f, bool with_default) {
 
 /* Forget columns that no result has taken. */
 static inline void zm_forget_fields(MYSQL *m) {
-  zm_pool_free(&m->pool);
+  zsql_pool_free(&m->pool);
   m->fields = NULL;
   m->columns = m->got = 0;
 }
@@ -306,7 +307,7 @@ static inline ZmStatus zm_read_fields(MYSQL *m, uint64_t count) {
   zm_forget_fields(m);
   m->columns = count;
   if (m->metadata) {
-    m->fields = zm_pool_take(&m->pool, (size_t)count * sizeof *m->fields);
+    m->fields = zsql_pool_take(&m->pool, (size_t)count * sizeof *m->fields);
     if (!m->fields) {
       ZM_LEAVE(l->at_fields, zm_lost(m, 2008));
     }
@@ -386,7 +387,7 @@ static inline bool zm_is_free(MYSQL *m) {
 
 static inline void zm_put_query(MYSQL *m, const ZmAttributes *a, const char *sql,
                                 unsigned long size) {
-  ZmBuffer *b = zm_command(m, 3);
+  ZsqlBuffer *b = zm_command(m, 3);
   if (m->client_flag & CLIENT_QUERY_ATTRIBUTES) {
     zm_put_length(b, a ? a->count : 0);
     zm_put_length(b, 1);
@@ -395,7 +396,7 @@ static inline void zm_put_query(MYSQL *m, const ZmAttributes *a, const char *sql
     }
   }
   if (size <= SIZE_MAX / 2) {
-    zm_put(b, sql, (size_t)size);
+    zsql_put(b, sql, (size_t)size);
   } else {
     b->failed = true;
   }
@@ -560,7 +561,7 @@ static inline ZmStatus zm_next_row(MYSQL_RES *res) {
     return status;
   }
   res->bytes.size = 0;
-  res->row = (ZmRow *)(void *)zm_room(&res->bytes, zm_row_size(m, res->count));
+  res->row = (ZmRow *)(void *)zsql_room(&res->bytes, zm_row_size(m, res->count));
   if (!res->row || !zm_read_row(m, res->row, res->count)) {
     status = zm_lost(m, res->row ? 2027 : 2008);
     res->row = NULL;
@@ -596,9 +597,9 @@ static inline void zm_add_row(MYSQL_RES *res, ZmRow *row) {
 }
 
 static inline void zm_free_result(MYSQL_RES *res) {
-  zm_drop(&res->bytes);
+  zsql_drop(&res->bytes);
   zm_columns_free(&res->shared);
-  zm_pool_free(&res->pool);
+  zsql_pool_free(&res->pool);
   free(res);
 }
 
@@ -613,7 +614,7 @@ static inline ZmStatus zm_read_rows(MYSQL *m, MYSQL_RES *res) {
     if (!more) {
       break;
     }
-    ZmRow *row = zm_pool_take(&res->pool, zm_row_size(m, res->count));
+    ZmRow *row = zsql_pool_take(&res->pool, zm_row_size(m, res->count));
     if (!row || !zm_read_row(m, row, res->count)) {
       zm_lost(m, row ? 2027 : 2008);
       zm_end_rows(m);
@@ -839,7 +840,7 @@ static inline MYSQL_RES *zx_mysql_buffer_create(unsigned int count,
   if (!fields) {
     return res;
   }
-  res->fields = zm_pool_take(&res->pool, (size_t)count * sizeof *fields);
+  res->fields = zsql_pool_take(&res->pool, (size_t)count * sizeof *fields);
   for (unsigned int i = 0; res->fields && i < count; i++) {
     MYSQL_FIELD *f = &res->fields[i];
     *f = fields[i];
@@ -852,7 +853,7 @@ static inline MYSQL_RES *zx_mysql_buffer_create(unsigned int count,
         f->db_length,   f->catalog_length,  f->def_length};
     for (int k = 0; k < 7; k++) {
       const char *from = *texts[k];
-      *texts[k] = from ? zm_pool_copy(&res->pool, from, sizes[k]) : NULL;
+      *texts[k] = from ? zsql_pool_copy(&res->pool, from, sizes[k]) : NULL;
       if (from ? !*texts[k] : sizes[k] || !k) {
         zm_free_result(res);
         return NULL;
@@ -883,7 +884,7 @@ static inline int zx_mysql_buffer_append(MYSQL_RES *res, const char *const *valu
       size += (uint64_t)lengths[i] + 1;
     }
   }
-  ZmRow *row = size <= SIZE_MAX / 4 ? zm_pool_take(&res->pool, (size_t)size) : NULL;
+  ZmRow *row = size <= SIZE_MAX / 4 ? zsql_pool_take(&res->pool, (size_t)size) : NULL;
   if (!row) {
     return 1;
   }
@@ -959,15 +960,15 @@ static inline ZmStatus zm_skip_results(MYSQL *m) {
 
 /* Ask for the columns, and begin a result for them. */
 static inline ZmStatus zm_ask_fields(MYSQL *m, const char *table, const char *wild) {
-  ZmBuffer data = {0};
+  ZsqlBuffer data = {0};
   zm_put_text(&data, table);
-  zm_put(&data, wild, wild ? strlen(wild) : 0);
+  zsql_put(&data, wild, wild ? strlen(wild) : 0);
   if (data.failed) {
-    zm_drop(&data);
+    zsql_drop(&data);
     return zm_refuse(m, 2008);
   }
   ZmStatus status = zm_ask(m, 4, data.data, data.size);
-  zm_drop(&data);
+  zsql_drop(&data);
   if (status == NET_ASYNC_COMPLETE) {
     zm_forget_fields(m);
     m->loading = calloc(1, sizeof *m->loading);
@@ -984,7 +985,7 @@ static inline MYSQL_RES *mysql_list_fields(MYSQL *m, const char *table,
   while (status == NET_ASYNC_COMPLETE && !zm_is_end(m)) {
     /* The number of columns is not known before their end. */
     if (res->count % 64 == 0) {
-      MYSQL_FIELD *more = zm_pool_take(&m->pool, (res->count + 64) * sizeof *more);
+      MYSQL_FIELD *more = zsql_pool_take(&m->pool, (res->count + 64) * sizeof *more);
       if (more && res->count) {
         memcpy(more, res->fields, res->count * sizeof *more);
       }

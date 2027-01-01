@@ -94,7 +94,7 @@ static inline void zm_set_bits(void *to, uint64_t bits, int size) {
 }
 
 /* Parts of a date and time that are zero at the end are left out. */
-static inline void zm_put_moment(ZmBuffer *b, const MYSQL_TIME *t, int type) {
+static inline void zm_put_moment(ZsqlBuffer *b, const MYSQL_TIME *t, int type) {
   bool date = type == MYSQL_TYPE_DATE || type == MYSQL_TYPE_NEWDATE;
   bool time = !date && (t->hour || t->minute || t->second);
   int size = !date && t->second_part         ? 11
@@ -117,7 +117,7 @@ static inline void zm_put_moment(ZmBuffer *b, const MYSQL_TIME *t, int type) {
   }
 }
 
-static inline void zm_put_duration(ZmBuffer *b, const MYSQL_TIME *t) {
+static inline void zm_put_duration(ZsqlBuffer *b, const MYSQL_TIME *t) {
   uint64_t days = (uint64_t)t->day + t->hour / 24;
   int size = t->second_part ? 12 : days || t->hour || t->minute || t->second ? 8 : 0;
   zm_put_int(b, (uint64_t)size, 1);
@@ -146,7 +146,7 @@ static inline bool zm_is_parameter(int type) {
 }
 
 /* Write a value that is not NULL. Texts have SIZE bytes. */
-static inline void zm_put_value(ZmBuffer *b, int type, const void *data,
+static inline void zm_put_value(ZsqlBuffer *b, int type, const void *data,
                                 unsigned long size) {
   int fixed = zm_fixed_size(type);
   if (fixed) {
@@ -158,7 +158,7 @@ static inline void zm_put_value(ZmBuffer *b, int type, const void *data,
   } else if (type != MYSQL_TYPE_NULL) {
     zm_put_length(b, size);
     if (size <= SIZE_MAX / 2) {
-      zm_put(b, data, (size_t)size);
+      zsql_put(b, data, (size_t)size);
     } else {
       b->failed = true;
     }
@@ -166,7 +166,7 @@ static inline void zm_put_value(ZmBuffer *b, int type, const void *data,
 }
 
 /* The type of a parameter in a packet. */
-static inline void zm_put_type(ZmBuffer *b, const MYSQL_BIND *bind) {
+static inline void zm_put_type(ZsqlBuffer *b, const MYSQL_BIND *bind) {
   int type =
       bind->buffer_type == MYSQL_TYPE_BOOL ? MYSQL_TYPE_TINY : (int)bind->buffer_type;
   zm_put_int(b, (uint64_t)type, 1);
@@ -189,12 +189,12 @@ typedef struct ZmAttributes {
   unsigned int count;
   MYSQL_BIND *binds;
   char **names;
-  ZmPool pool;
+  ZsqlPool pool;
 } ZmAttributes;
 
 static inline void zm_attributes_free(ZmAttributes **own) {
   if (*own) {
-    zm_pool_free(&(*own)->pool);
+    zsql_pool_free(&(*own)->pool);
     free(*own);
     *own = NULL;
   }
@@ -209,13 +209,13 @@ static inline ZmAttributes *zm_attributes_new(unsigned int count,
     return NULL;
   }
   a->count = count;
-  a->binds = zm_pool_take(&a->pool, count * sizeof *binds);
-  a->names = zm_pool_take(&a->pool, count * sizeof *a->names);
+  a->binds = zsql_pool_take(&a->pool, count * sizeof *binds);
+  a->names = zsql_pool_take(&a->pool, count * sizeof *a->names);
   bool failed = !a->binds || !a->names;
   for (unsigned int i = 0; i < count && !failed; i++) {
     const char *name = names && names[i] ? names[i] : "";
     a->binds[i] = binds[i];
-    a->names[i] = zm_pool_copy(&a->pool, name, strlen(name));
+    a->names[i] = zsql_pool_copy(&a->pool, name, strlen(name));
     failed = !a->names[i];
   }
   if (failed) {
@@ -226,7 +226,7 @@ static inline ZmAttributes *zm_attributes_new(unsigned int count,
 
 /* Write the null bits, the types with names, and the values. The first COUNT ones have
  * no name. The server has the values already that are SENT. */
-static inline void zm_put_parameters(ZmBuffer *b, const MYSQL_BIND *first,
+static inline void zm_put_parameters(ZsqlBuffer *b, const MYSQL_BIND *first,
                                      const bool *sent, unsigned int count,
                                      const ZmAttributes *a, bool named) {
   unsigned int all = count + (a ? a->count : 0);

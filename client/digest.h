@@ -10,10 +10,10 @@
 static inline bool zm_digest(int size, const void *first, size_t first_size,
                              const void *second, size_t second_size,
                              unsigned char *out) {
-  ZmBuffer all = {0};
+  ZsqlBuffer all = {0};
   uint32_t words[8];
-  zm_put(&all, first, first_size);
-  zm_put(&all, second, second_size);
+  zsql_put(&all, first, first_size);
+  zsql_put(&all, second, second_size);
   bool done = !all.failed;
   if (done) {
     zx_digest32_words(size == 20 ? ZX_CRYPTO_SHA1 : ZX_CRYPTO_SHA256, all.data,
@@ -22,7 +22,7 @@ static inline bool zm_digest(int size, const void *first, size_t first_size,
       out[i] = (unsigned char)(words[i / 4] >> (24 - 8 * (i % 4)));
     }
   }
-  zm_drop(&all);
+  zsql_drop(&all);
   return done;
 }
 
@@ -37,8 +37,8 @@ static inline void zm_hmac512(const unsigned char key[128], const unsigned char 
   memcpy(inner + 128, data, size);
   zx_sha512_bytes(inner, 128 + size, outer + 128);
   zx_sha512_bytes(outer, sizeof outer, out);
-  zm_wipe(inner, sizeof inner);
-  zm_wipe(outer, sizeof outer);
+  zsql_wipe(inner, sizeof inner);
+  zsql_wipe(outer, sizeof outer);
 }
 
 /* The first 32 bytes of PBKDF2 with HMAC-SHA-512. The salt has at most 64 bytes. */
@@ -62,9 +62,9 @@ static inline void zm_pbkdf2(const char *password, const unsigned char *salt,
     }
   }
   memcpy(out, sum, 32);
-  zm_wipe(key, sizeof key);
-  zm_wipe(sum, sizeof sum);
-  zm_wipe(part, sizeof part);
+  zsql_wipe(key, sizeof key);
+  zsql_wipe(sum, sizeof sum);
+  zsql_wipe(part, sizeof part);
 }
 
 /* ---- Ed25519 signatures (RFC 8032) ---- */
@@ -214,8 +214,8 @@ static inline void zm_point_of(unsigned char out[32], const unsigned char scalar
   zm_field_bytes(out, &y);
   zm_field_bytes(side, &x);
   out[31] ^= (unsigned char)(side[0] << 7);
-  zm_wipe(&sum, sizeof sum);
-  zm_wipe(&more, sizeof more);
+  zsql_wipe(&sum, sizeof sum);
+  zsql_wipe(&more, sizeof more);
 }
 
 /* Reduce a number of 64 bytes modulo the order of the base point. */
@@ -243,7 +243,7 @@ static inline void zm_scalar_reduce(unsigned char out[32], const uint32_t wide[1
   for (int i = 0; i < 32; i++) {
     out[i] = (unsigned char)(rest[i / 4] >> (8 * (i % 4)));
   }
-  zm_wipe(rest, sizeof rest);
+  zsql_wipe(rest, sizeof rest);
 }
 
 static inline void zm_scalar_words(uint32_t *out, const unsigned char *data,
@@ -295,10 +295,10 @@ static inline void zm_sign(const unsigned char secret[64], const unsigned char *
     }
   }
   zm_scalar_reduce(signature + 32, wide);
-  zm_wipe(scalar, sizeof scalar);
-  zm_wipe(nonce, sizeof nonce);
-  zm_wipe(a, sizeof a);
-  zm_wipe(wide, sizeof wide);
-  zm_wipe(text, sizeof text);
+  zsql_wipe(scalar, sizeof scalar);
+  zsql_wipe(nonce, sizeof nonce);
+  zsql_wipe(a, sizeof a);
+  zsql_wipe(wide, sizeof wide);
+  zsql_wipe(text, sizeof text);
 }
 #endif

@@ -2,6 +2,7 @@
 #define ZIRAN_MYSQL_CONVERT_H
 
 /* Values in binary rows, and their conversion to what the program wants. */
+#include "../../sql/number.h"
 #include "value.h"
 #include <math.h>
 
@@ -98,70 +99,9 @@ static inline bool zm_read_value(ZmReader *r, const MYSQL_FIELD *f, ZmValue *v) 
 
 /* ---- numbers as text ---- */
 
-static inline char *zm_put_digits(char *to, uint64_t value, int width) {
-  char digits[20];
-  int count = 0;
-  do {
-    digits[count++] = (char)('0' + value % 10);
-    value /= 10;
-  } while (value);
-  while (width-- > count) {
-    *to++ = '0';
-  }
-  while (count) {
-    *to++ = digits[--count];
-  }
-  return to;
-}
-
-/* The digits of a finite number that is not zero, without zeros around them. The
- * number is 0.DIGITS * 10^exponent. */
-static inline int zm_digits(double value, char *digits, int *exponent) {
-#ifdef ZM_GUEST
-  char *own = zxv_utf8(zxv_to_string(zxv_number(value)));
-  const char *text = own ? own : "";
-#else
-  char text[40];
-  for (int precision = 1; precision <= 17; precision++) {
-    snprintf(text, sizeof text, "%.*g", precision, value);
-    if (strtod(text, NULL) == value) {
-      break;
-    }
-  }
-#endif
-  int count = 0, point = 0, power = 0;
-  bool after = false;
-  for (const char *c = text; *c; c++) {
-    if (*c == 'e') {
-      power = (int)strtol(c + 1, NULL, 10);
-      break;
-    }
-    if (*c == '.') {
-      after = true;
-    } else if (*c >= '0' && *c <= '9') {
-      if (count || *c != '0') {
-        if (count < 24) {
-          digits[count++] = *c;
-        }
-        point += !after;
-      } else {
-        point -= after;
-      }
-    }
-  }
-#ifdef ZM_GUEST
-  free(own);
-#endif
-  while (count && digits[count - 1] == '0') {
-    count--;
-  }
-  *exponent = point + power;
-  return count;
-}
-
 /* The six digits that the servers show of a float. */
 static inline int zm_float_digits(double value, char *digits, int *exponent) {
-  int count = zm_digits(value, digits, exponent);
+  int count = zsql_digits(value, digits, exponent);
   if (count > 6) {
     bool up = digits[6] >= '5';
     for (count = 6; up && count && digits[count - 1] == '9';) {
@@ -182,58 +122,28 @@ static inline int zm_float_digits(double value, char *digits, int *exponent) {
 
 /* Write a number the way the servers do in text results. */
 static inline char *zm_put_real(char *to, double value, bool is_float) {
-  char digits[24];
-  int exponent, count;
-  if (value == 0) {
-    if (signbit(value)) {
-      *to++ = '-';
-    }
-    *to++ = '0';
-    return to;
-  }
-  if (value < 0) {
+  static const ZsqlReal style = {-5, 14, false, false, 1};
+  char digits[24] = "0";
+  int exponent = 1, count = 1;
+  if (signbit(value)) {
     *to++ = '-';
     value = -value;
   }
-  count = is_float ? zm_float_digits(value, digits, &exponent)
-                   : zm_digits(value, digits, &exponent);
-  if (exponent > 15 || exponent < -4) {
-    *to++ = digits[0];
-    if (count > 1) {
-      *to++ = '.';
-      memcpy(to, digits + 1, (size_t)count - 1);
-      to += count - 1;
-    }
-    *to++ = 'e';
-    if (exponent < 1) {
-      *to++ = '-';
-    }
-    return zm_put_digits(to, (uint64_t)(exponent < 1 ? 1 - exponent : exponent - 1), 1);
+  if (value != 0 && isfinite(value)) {
+    count = is_float ? zm_float_digits(value, digits, &exponent)
+                     : zsql_digits(value, digits, &exponent);
   }
-  if (exponent <= 0) {
-    *to++ = '0';
-    *to++ = '.';
-    for (int i = exponent; i < 0; i++) {
-      *to++ = '0';
-    }
-  }
-  for (int i = 0; i < count || i < exponent; i++) {
-    if (i && i == exponent) {
-      *to++ = '.';
-    }
-    *to++ = i < count ? digits[i] : '0';
-  }
-  return to;
+  return zsql_put_real(to, digits, count, exponent, &style);
 }
 
 /* Write a date, a time or both. DECIMALS digits of a second follow. */
 static inline char *zm_put_time(char *to, const MYSQL_TIME *t, unsigned int decimals) {
   if (t->time_type != MYSQL_TIMESTAMP_TIME) {
-    to = zm_put_digits(to, t->year, 4);
+    to = zsql_put_digits(to, t->year, 4);
     *to++ = '-';
-    to = zm_put_digits(to, t->month, 2);
+    to = zsql_put_digits(to, t->month, 2);
     *to++ = '-';
-    to = zm_put_digits(to, t->day, 2);
+    to = zsql_put_digits(to, t->day, 2);
     if (t->time_type == MYSQL_TIMESTAMP_DATE) {
       return to;
     }
@@ -241,18 +151,18 @@ static inline char *zm_put_time(char *to, const MYSQL_TIME *t, unsigned int deci
   } else if (t->neg) {
     *to++ = '-';
   }
-  to = zm_put_digits(to, t->hour, 2);
+  to = zsql_put_digits(to, t->hour, 2);
   *to++ = ':';
-  to = zm_put_digits(to, t->minute, 2);
+  to = zsql_put_digits(to, t->minute, 2);
   *to++ = ':';
-  to = zm_put_digits(to, t->second, 2);
+  to = zsql_put_digits(to, t->second, 2);
   if (decimals && decimals <= 6) {
     unsigned long part = t->second_part;
     for (unsigned int i = decimals; i < 6; i++) {
       part /= 10;
     }
     *to++ = '.';
-    to = zm_put_digits(to, part, (int)decimals);
+    to = zsql_put_digits(to, part, (int)decimals);
   }
   return to;
 }
@@ -352,7 +262,7 @@ static inline double zm_parse_real(const unsigned char *data, size_t size) {
     }
   }
   *to = 0;
-#ifdef ZM_GUEST
+#ifdef ZSQL_GUEST
   /* The number parser of JavaScript rounds correctly. */
   return zxv_as_number(
       zxv_get(zxv_json_parse_safe(zxv_string(text)), zxv_string("value")));
@@ -634,7 +544,7 @@ static inline bool zm_convert(const ZmValue *v, const MYSQL_FIELD *f, MYSQL_BIND
       *end++ = '-';
       whole = 0 - whole;
     }
-    end = zm_put_digits(
+    end = zsql_put_digits(
         end, whole,
         f->flags & ZEROFILL_FLAG ? (int)(f->length < 40 ? f->length : 40) : 1);
     break;

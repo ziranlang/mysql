@@ -97,9 +97,12 @@ def serve_names(names):
 
 
 def copy(source, dest):
-    while data := source.recv(65536):
-        dest.sendall(data)
-    dest.shutdown(socket.SHUT_WR)
+    try:
+        while data := source.recv(65536):
+            dest.sendall(data)
+        dest.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass  # One side is gone, which the program notices by itself.
 
 
 def serve_database(listener):
